@@ -4,6 +4,7 @@ import 'package:server_core/server_core.dart';
 import '../../data/models/aggregated_item.dart';
 import '../../data/models/aggregated_library.dart';
 import '../../data/repositories/user_views_repository.dart';
+import '../../data/services/genre_list_store.dart';
 import '../../data/services/media_server_client_factory.dart';
 
 /// The questions the shuffle can ask, in the order it asks them.
@@ -366,17 +367,13 @@ Future<List<String>> fetchShuffleGenres({
   required String? type,
   String? libraryId,
 }) async {
-  final client = _client;
-  final response = await client.itemsApi.getGenres(
-    userId: client.userId,
+  final genres = await GenreListStore.fetch(
+    _client,
+    GenreListKind.genres,
     parentId: libraryId == 'all' ? null : libraryId,
-    sortBy: 'SortName',
-    sortOrder: 'Ascending',
-    recursive: true,
     includeItemTypes: shuffleItemTypes(type),
   );
-  return ((response['Items'] as List?) ?? const <dynamic>[])
-      .whereType<Map>()
+  return genres
       .map((genre) => genre['Name'] as String? ?? '')
       .where((name) => name.isNotEmpty)
       .toSet()
