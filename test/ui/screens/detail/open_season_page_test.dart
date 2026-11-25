@@ -53,6 +53,9 @@ void main() {
     when(() => vm.nextUp).thenReturn(null);
     when(() => vm.imageApi).thenReturn(_ImageApi());
     when(() => vm.isSeerrOnly).thenReturn(false);
+    when(() => vm.loadAllSeriesEpisodes()).thenAnswer((_) async {});
+    when(() => vm.seriesEpisodesStream).thenAnswer((_) => const Stream.empty());
+    when(() => vm.knownSeriesEpisodes).thenAnswer((_) => vm.seriesEpisodes);
     when(() => vm.seriesEpisodes).thenReturn([
       for (final season in [1, 2])
         for (var i = 1; i <= 4; i++) _episode(season, i),

@@ -55,6 +55,9 @@ void main() {
     when(() => vm.nextUp).thenAnswer((_) => nextUp);
     when(() => vm.imageApi).thenReturn(_ImageApi());
     when(() => vm.isSeerrOnly).thenReturn(false);
+    when(() => vm.loadAllSeriesEpisodes()).thenAnswer((_) async {});
+    when(() => vm.seriesEpisodesStream).thenAnswer((_) => const Stream.empty());
+    when(() => vm.knownSeriesEpisodes).thenAnswer((_) => vm.seriesEpisodes);
   });
 
   tearDown(() async {
