@@ -2725,11 +2725,11 @@ class PlaybackManager implements AudioOwnable {
     }
     _lastPlayerErrorKind = kind;
 
-    // The connection failed, not the stream: the network dropped, or the
-    // server refused credentials that lapsed. Reopening it where it was is
-    // what brings it back, so it is not a reason to change the route. An
-    // error before the stream first plays is left to the startup handling.
-    if ((kind == 'network' || kind == 'source_refused') &&
+    // A lost connection, lapsed credentials or a stream gone after a suspend:
+    // reopen it where it was. Errors before the first play go to startup.
+    if ((kind == 'network' ||
+            kind == 'source_refused' ||
+            kind == 'backgroundReload') &&
         !_waitingForMedia &&
         _canReconnect(resolution)) {
       // The generic error that follows is absorbed by the reconnect.
@@ -4446,6 +4446,15 @@ class PlaybackManager implements AudioOwnable {
     _viewerPaused = false;
     _viewerPausedAt = null;
     if (await _maybeIntercept(TransportAction.resume)) return;
+    // A reconnect under way plays once it reopens; a stream whose last open
+    // failed is reopened where it was.
+    if (_reconnecting) return;
+    if (_bringupState.phase == PlaybackBringupPhase.failed &&
+        !_waitingForMedia &&
+        _canReconnect(_currentResolution ?? _lastPlaybackResolution)) {
+      _beginReconnect('play-after-failure');
+      return;
+    }
     // A stream the server drops while paused is opened again where it was,
     // in its session, instead of failing on the closed stream.
     final current = _currentResolution;
