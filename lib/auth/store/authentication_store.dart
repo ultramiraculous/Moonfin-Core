@@ -6,10 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/server.dart';
 import '../models/user.dart';
 import 'credential_store_base.dart';
+import 'device_shared_store.dart';
 
 /// The servers and users signed in on this device. Their tokens are kept in
 /// secure storage where the platform has one that works, and next to the rest
-/// in shared preferences where it doesn't.
+/// in shared preferences where it doesn't. With a [DeviceSharedStore], all of
+/// it lives in that store's keychain item, tokens included.
 class AuthenticationStore {
   AuthenticationStore([this._credentials]);
 
@@ -31,7 +33,10 @@ class AuthenticationStore {
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
 
-    final raw = _prefs!.getString(_storeKey);
+    final shared = DeviceSharedStore.active;
+    final raw = shared != null
+        ? shared.getString(_storeKey)
+        : _prefs!.getString(_storeKey);
     if (raw != null && raw.trim().isNotEmpty) {
       try {
         _data = jsonDecode(raw) as Map<String, dynamic>;
@@ -48,6 +53,10 @@ class AuthenticationStore {
     if (credentials == null) return;
     final secrets = await credentials.getToken(_secretsEntry);
     if (credentials.consumeSecureStorageUnavailable()) return;
+    if (shared != null) {
+      await _moveSecretsToShared(credentials, secrets);
+      return;
+    }
     _secure = true;
     _storedSecrets = secrets ?? '{}';
     final unmoved = _servers.values.whereType<Map>().any(_holdsSecrets);
@@ -57,7 +66,29 @@ class AuthenticationStore {
     if (unmoved || jsonEncode(_secrets()) != _storedSecrets) await _save();
   }
 
+  /// Fills in the tokens this Apple TV user kept in their own secure storage
+  /// before the shared store held them, then drops that copy.
+  Future<void> _moveSecretsToShared(
+    CredentialStore credentials,
+    String? secrets,
+  ) async {
+    if (secrets == null) return;
+    _restoreSecrets(secrets);
+    final stored = await DeviceSharedStore.active!.set(
+      _storeKey,
+      jsonEncode(_data),
+    );
+    if (!stored) return;
+    await credentials.deleteToken(_secretsEntry);
+    credentials.consumeSecureStorageUnavailable();
+  }
+
   Future<void> _save() async {
+    final shared = DeviceSharedStore.active;
+    if (shared != null) {
+      await shared.set(_storeKey, jsonEncode(_data));
+      return;
+    }
     final prefs = _prefs;
     if (prefs == null) return;
     await prefs.setString(
