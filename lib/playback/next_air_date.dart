@@ -5,6 +5,7 @@ import 'package:server_core/server_core.dart';
 import '../data/models/aggregated_item.dart';
 import '../data/models/calendar_entry.dart';
 import '../data/models/upcoming_episode_info.dart';
+import '../data/services/item_store.dart';
 import '../data/services/plugin_sync_service.dart';
 import '../data/services/upcoming_episode_service.dart';
 import '../preference/user_preferences.dart';
@@ -35,7 +36,11 @@ Future<NextAirDate?> lookUpNextAirDate(
     final series = AggregatedItem(
       id: seriesId,
       serverId: item.serverId,
-      rawData: await client.itemsApi.getItem(seriesId, fields: 'ProviderIds'),
+      rawData: await ItemStore.fetch(
+        client,
+        seriesId,
+        fields: 'ProviderIds',
+      ),
     );
     final info = await GetIt.instance<UpcomingEpisodeService>()
         .resolveUpcomingEpisode(
