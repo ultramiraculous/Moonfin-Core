@@ -112,7 +112,6 @@ class _MinimalistEpisodesSectionState extends State<MinimalistEpisodesSection> {
     if (_loadStarted || !(_isSeries || _isEpisode)) return;
     _loadStarted = true;
     final viewModel = _vm;
-    if (viewModel.seriesEpisodes.isNotEmpty) return;
     unawaited(
       viewModel.loadAllSeriesEpisodes().whenComplete(() {
         if (!mounted || !identical(_vm, viewModel)) return;
@@ -121,8 +120,27 @@ class _MinimalistEpisodesSectionState extends State<MinimalistEpisodesSection> {
     );
   }
 
-  List<AggregatedItem> get _allEpisodes =>
-      _isSeason ? _vm.episodes : _vm.seriesEpisodes;
+  /// Reserve room for the season tabs and rail while the episodes load.
+  Widget _placeholder(BuildContext context) {
+    // Until the seasons are in, a show reserves tabs by its season count
+    // and an episode reserves them anyway.
+    final seasonCount = _isSeason
+        ? 1
+        : _vm.seasonsLoaded
+        ? _vm.seasons.length
+        : _isSeries
+        ? (_vm.item?.childCount ?? 0)
+        : null;
+    final showTabs = seasonCount == null || seasonCount > 1;
+    return LayoutBuilder(
+      builder: (context, constraints) => SizedBox(
+        key: const ValueKey('minimalist-episodes-placeholder'),
+        height:
+            (showTabs ? SlidingPillTabs.height + _kTabsToRail : 0) +
+            _railHeight(context, _cardWidth(context, constraints, showTabs)),
+      ),
+    );
+  }
 
   List<int> _seasonNumbers(List<AggregatedItem> episodes) => episodes
       .map((episode) => episode.parentIndexNumber)
@@ -250,34 +268,27 @@ class _MinimalistEpisodesSectionState extends State<MinimalistEpisodesSection> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
-    final all = _allEpisodes;
-    if (all.isEmpty) {
-      // The card's copy may already have started the load, so the model, not
-      // this widget's own call, says whether it's done.
-      if (!_loadStarted ||
-          _vm.seriesEpisodesLoaded ||
-          _vm.seriesEpisodesFailed) {
-        return const SizedBox.shrink();
-      }
-      // Holds the rail's room while a show's episodes are on their way, so
-      // the title and buttons above it don't jump up when they land.
-      // Until the seasons are in, a show reserves tabs by its season count
-      // and an episode reserves them anyway.
-      final seasonCount = _vm.seasonsLoaded
-          ? _vm.seasons.length
-          : _isSeries
-          ? (_vm.item?.childCount ?? 0)
-          : null;
-      final showTabs = seasonCount == null || seasonCount > 1;
-      return LayoutBuilder(
-        builder: (context, constraints) => SizedBox(
-          height:
-              (showTabs ? SlidingPillTabs.height + _kTabsToRail : 0) +
-              _railHeight(context, _cardWidth(context, constraints, showTabs)),
-        ),
-      );
+    if (_isSeason) {
+      final pending = _vm.episodes.isEmpty && !_vm.episodesLoaded;
+      return _buildEpisodes(context, pending ? null : _vm.episodes);
     }
+    if (!(_isSeries || _isEpisode)) return const SizedBox.shrink();
+    return StreamBuilder<List<AggregatedItem>>(
+      stream: _vm.seriesEpisodesStream,
+      initialData: _vm.knownSeriesEpisodes,
+      builder: (context, snapshot) => _buildEpisodes(context, snapshot.data),
+    );
+  }
+
+  /// Draw the season tabs and rail for [all], or hold their room while null.
+  Widget _buildEpisodes(BuildContext context, List<AggregatedItem>? all) {
+    if (all == null) {
+      return _vm.seriesEpisodesFailed && !_isSeason
+          ? const SizedBox.shrink()
+          : _placeholder(context);
+    }
+    if (all.isEmpty) return const SizedBox.shrink();
+    final l10n = AppLocalizations.of(context);
 
     final seasons = _seasonNumbers(all);
     // Landing on an episode opens its own season rather than the first one,
