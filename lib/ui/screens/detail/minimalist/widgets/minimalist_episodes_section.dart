@@ -404,12 +404,14 @@ class _MinimalistEpisodesSectionState extends State<MinimalistEpisodesSection> {
       }
       // Holds the rail's room while a show's episodes are on their way, so
       // the title and buttons above it don't jump up when they land.
-      // Until the seasons are in, the show's season count says whether
-      // there'll be tabs.
+      // Until the seasons are in, a show reserves tabs by its season count
+      // and an episode reserves them anyway.
       final seasonCount = _vm.seasonsLoaded
           ? _vm.seasons.length
+          : _isEpisode
+          ? null
           : (_vm.item?.childCount ?? 0);
-      final showTabs = seasonCount > (_isSeason ? 1 : 0);
+      final showTabs = seasonCount == null || seasonCount > (_isSeason ? 1 : 0);
       return LayoutBuilder(
         builder: (context, constraints) {
           final cardWidth = _cardWidth(context, constraints, showTabs);
