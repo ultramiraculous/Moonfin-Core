@@ -3,11 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:get_it/get_it.dart';
 
 import '../../../../data/models/aggregated_item.dart';
-import '../../../../data/repositories/seerr_repository.dart';
-import '../../../../data/services/plugin_sync_service.dart';
 import '../../../../data/services/seerr/seerr_api_models.dart';
 import '../../../../data/viewmodels/item_detail_view_model.dart';
 import '../../../../preference/detail_section_layout.dart';
@@ -867,25 +864,6 @@ class NouveauDetailContentState extends State<NouveauDetailContent> {
       return;
     }
 
-    final tmdbId = item.tmdbId;
-
-    if (tmdbId == null || tmdbId.isEmpty) {
-      _seerrLoadedForItemId = itemId;
-      return;
-    }
-
-    if (!GetIt.instance<PluginSyncService>().seerrAvailable) {
-      _seerrLoadedForItemId = itemId;
-      return;
-    }
-
-    final personId = int.tryParse(tmdbId);
-
-    if (personId == null) {
-      _seerrLoadedForItemId = itemId;
-      return;
-    }
-
     _seerrLoadingForItemId = itemId;
 
     if (mounted) {
@@ -896,31 +874,15 @@ class NouveauDetailContentState extends State<NouveauDetailContent> {
     }
 
     try {
-      final repository = await GetIt.instance.getAsync<SeerrRepository>();
-
-      await repository.ensureInitialized();
-
-      final credits = await loadSeerrPersonCredits(repository, personId);
+      final credits = await _vm.seerrPersonCredits();
 
       if (!mounted || _vm.item?.id != itemId) {
         return;
       }
 
       setState(() {
-        _seerrAppearances = credits.cast;
-        _seerrCrewCredits = credits.crew;
-        _seerrLoadedForItemId = itemId;
-      });
-    } catch (error) {
-      debugPrint('Error loading nouveau Seerr person credits: $error');
-
-      if (!mounted || _vm.item?.id != itemId) {
-        return;
-      }
-
-      setState(() {
-        _seerrAppearances = const [];
-        _seerrCrewCredits = const [];
+        _seerrAppearances = credits?.cast ?? const [];
+        _seerrCrewCredits = credits?.crew ?? const [];
         _seerrLoadedForItemId = itemId;
       });
     } finally {

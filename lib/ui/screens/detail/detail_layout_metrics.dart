@@ -14,6 +14,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 
+import '../../../preference/detail_section_layout.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
@@ -307,3 +308,27 @@ bool detailPageDraws(String? type) => const {
   'MusicVideo',
   'BoxSet',
 }.contains(type);
+
+/// The style that draws an item of [type] when [style] is chosen, following
+/// the styles that hand some types to Modern or Spotlight.
+DetailScreenStyle detailStyleDrawing(DetailScreenStyle style, String? type) {
+  if (detailPageDraws(type)) return style;
+  return switch (style) {
+    DetailScreenStyle.minimalist =>
+      detailFallsBackToModern(type)
+          ? DetailScreenStyle.modern
+          : DetailScreenStyle.spotlight,
+    DetailScreenStyle.stage ||
+    DetailScreenStyle.premiere ||
+    DetailScreenStyle.frost ||
+    DetailScreenStyle.quickLook => DetailScreenStyle.modern,
+    _ => style,
+  };
+}
+
+/// Whether [style] has a place for [section] on an item of [type].
+bool detailStyleDrawsSection(
+  DetailScreenStyle style,
+  String? type,
+  DetailSection section,
+) => section.styles.contains(detailStyleDrawing(style, type));

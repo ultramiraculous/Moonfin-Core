@@ -17,8 +17,16 @@ import 'package:moonfin/util/platform_detection.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:moonfin/data/repositories/tmdb_repository.dart';
+import 'package:moonfin/util/seerr_credits.dart';
 
-class _Vm extends Mock implements ItemDetailViewModel {}
+class _Vm extends Mock implements ItemDetailViewModel {
+  @override
+  Future<List<StudioCompany>?> studioLogos() async => null;
+
+  @override
+  Future<SeerrPersonCredits?> seerrPersonCredits() async => null;
+}
 
 class _ImageApi extends Mock implements ImageApi {}
 

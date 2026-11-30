@@ -10,7 +10,6 @@ import 'package:moonfin_design/moonfin_design.dart';
 import 'package:playback_core/playback_core.dart';
 
 import '../../../../data/models/aggregated_item.dart';
-import '../../../../data/repositories/seerr_repository.dart';
 import '../../../../data/repositories/tmdb_repository.dart';
 import '../../../../data/services/plugin_sync_service.dart';
 import '../../../../data/services/seerr/seerr_api_models.dart';
@@ -23,7 +22,6 @@ import '../../../../preference/user_preferences.dart';
 import '../upcoming_episode_badge.dart';
 import '../../../../util/date_format_util.dart';
 import '../../../../util/overview_text.dart';
-import '../../../../util/seerr_credits.dart';
 import '../../../../util/platform_detection.dart';
 import '../../../../util/original_title.dart';
 import '../../../../util/wheel_scroll_controller.dart';
@@ -297,57 +295,28 @@ class _SpotlightDetailContentState extends State<SpotlightDetailContent> {
     final item = _vm.item;
     if (item == null || _tmdbStudiosItemId == item.id) return;
     _tmdbStudiosItemId = item.id;
-
-    final tmdbId = item.tmdbId;
-    final tmdbType = TmdbRepository.tmdbMediaTypeForItemType(item.type);
-    final pluginAvailable = GetIt.instance<PluginSyncService>().pluginAvailable;
-    if (tmdbType == null || tmdbId == null || !pluginAvailable) {
-      if (_tmdbStudios.isNotEmpty && mounted) {
-        setState(() => _tmdbStudios = const []);
-      }
-      return;
-    }
-
-    final companies = await GetIt.instance<TmdbRepository>()
-        .getProductionCompanies(
-          tmdbId: tmdbId,
-          type: tmdbType,
-        );
-    if (!mounted || companies == null) return;
+    final companies = await _vm.studioLogos();
     // The item can swap while this is in flight, and a slower response for
     // the previous one would otherwise land on the current page.
-    if (_vm.item?.id != item.id) return;
-    setState(() => _tmdbStudios = companies);
+    if (!mounted || _vm.item?.id != item.id) return;
+    setState(() => _tmdbStudios = companies ?? const []);
   }
 
   Future<void> _loadSeerrAppearances() async {
     final item = _vm.item;
     if (item == null || item.type != 'Person') return;
-    final tmdbId = item.tmdbId;
-    if (tmdbId == null || tmdbId.isEmpty) return;
-    if (!GetIt.instance<PluginSyncService>().seerrAvailable) return;
     // Run once per person. The view model notifies many times as data streams
-    // in and each call would otherwise re-issue the same combined-credits
-    // fetch.
+    // in.
     if (_seerrLoadedForItemId == item.id) return;
     _seerrLoadedForItemId = item.id;
-
-    try {
-      final repo = await GetIt.instance.getAsync<SeerrRepository>();
-      await repo.ensureInitialized();
-      final personId = int.tryParse(tmdbId);
-      if (personId == null) return;
-      final credits = await loadSeerrPersonCredits(repo, personId);
-      if (!mounted) return;
-      setState(() {
-        _seerrAppearances = credits.cast;
-        _seerrCrewCredits = credits.crew;
-      });
-      _selectPersonBackdrop();
-    } catch (_) {
-      // Seerr credits are an extra. The filmography card falls back to the
-      // library lists when the lookup fails.
-    }
+    // Without credits the filmography card falls back to the library lists.
+    final credits = await _vm.seerrPersonCredits();
+    if (!mounted || credits == null) return;
+    setState(() {
+      _seerrAppearances = credits.cast;
+      _seerrCrewCredits = credits.crew;
+    });
+    _selectPersonBackdrop();
   }
 
   // ---------------------------------------------------------------------------

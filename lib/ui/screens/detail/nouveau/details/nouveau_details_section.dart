@@ -15,7 +15,6 @@ import '../../../../../l10n/app_localizations.dart';
 import '../../../../../preference/detail_section_layout.dart';
 import '../../../../../preference/preference_constants.dart';
 import '../../../../../preference/user_preferences.dart';
-import '../../../../../util/detail_playback_info.dart';
 import '../../../../../util/detail_track_highlight.dart';
 import '../../../../../util/play_method_label.dart';
 import '../../../../navigation/destinations.dart';
@@ -932,7 +931,7 @@ class NouveauDetailsSectionState extends State<NouveauDetailsSection> {
             isPlayingThisItem ? manager.audioStreamIndex : null,
       );
 
-      final parsed = await fetchDetailPlaybackInfo(
+      final parsed = await _vm.playbackInfo(
         itemId: requestedItemId,
         mediaSourceId: requestedMediaSourceId,
         audioStreamIndex: effectiveAudio,
