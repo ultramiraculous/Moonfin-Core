@@ -23,6 +23,7 @@ import '../repositories/seerr_repository.dart';
 import '../utils/blocked_ratings.dart';
 import '../utils/episode_cast_utils.dart';
 import '../utils/playlist_utils.dart';
+import '../../util/seerr_credits.dart';
 import '../../preference/seerr_preferences.dart';
 import '../../util/episode_playability.dart';
 import '../services/plugin_sync_service.dart';
@@ -684,9 +685,9 @@ class ItemDetailViewModel extends ChangeNotifier {
     } else if (isTvPart) {
       final seriesId = item.seriesId;
       if (seriesId != null && seriesId.isNotEmpty) {
-        try {
-          final seriesData = await _client.itemsApi.getItem(seriesId);
-          if (_isDisposed) return;
+        final seriesData = await _seriesData(seriesId);
+        if (_isDisposed) return;
+        if (seriesData != null) {
           final seriesItem = AggregatedItem(
             id: seriesId,
             serverId: _serverId ?? _client.baseUrl,
@@ -698,7 +699,7 @@ class ItemDetailViewModel extends ChangeNotifier {
                   : seriesItem.imdbId;
           mediaType = 'tv';
           title = seriesItem.name;
-        } catch (_) {}
+        }
       }
     }
 
@@ -1012,6 +1013,12 @@ class ItemDetailViewModel extends ChangeNotifier {
 
   Future<void> load({String? mediaSourceId}) async {
     _similarInitialLoadComplete = false;
+    _seriesLookupId = null;
+    _seriesLookup = null;
+    _studioLogosFor = null;
+    _seerrCreditsFor = null;
+    _playbackInfo.clear();
+    _undrawnLoads.clear();
     _state = ItemDetailState.loading;
     _castLoadGeneration++;
     _parentActors = const [];
@@ -1282,36 +1289,36 @@ class ItemDetailViewModel extends ChangeNotifier {
       futures.add(_loadFilmography());
       futures.add(forActions(_loadPersonAccounts()));
     } else if (type == 'Series') {
-      unawaited(_loadReviews());
+      unawaited(_loadIfDrawn(DetailSection.reviews, _loadReviews));
       unawaited(_syncSeriesTrackChoices());
       futures.add(_loadRatings());
       futures.add(forActions(_loadSeasons()));
       futures.add(forActions(_loadNextUp()));
-      futures.add(_loadSimilar());
+      futures.add(_loadIfDrawn(DetailSection.moreLikeThis, _loadSimilar));
       futures.add(forActions(_loadFeatures()));
       unawaited(_loadUpcomingEpisode());
     } else if (type == 'Season') {
       unawaited(_syncSeriesTrackChoices());
       futures.add(_loadRatings());
       futures.add(forActions(_loadEpisodes()));
-      futures.add(_loadSeasonCast());
+      futures.add(_loadIfDrawn(DetailSection.cast, _loadSeasonCast));
       futures.add(forActions(_loadFeatures()));
     } else if (type == 'Episode') {
       unawaited(_syncSeriesTrackChoices());
       futures.add(_loadRatings());
       futures.add(_loadEpisodes());
-      futures.add(_loadParentCast());
-      futures.add(_loadSimilar());
+      futures.add(_loadIfDrawn(DetailSection.cast, _loadParentCast));
+      futures.add(_loadIfDrawn(DetailSection.moreLikeThis, _loadSimilar));
       futures.add(forActions(_loadFeatures()));
     } else if (type == 'MusicArtist') {
       futures.add(forActions(_loadAlbums()));
       futures.add(forActions(_loadTracks(artistId: itemId)));
-      futures.add(_loadSimilar());
+      futures.add(_loadIfDrawn(DetailSection.moreLikeThis, _loadSimilar));
     } else if (type == 'MusicAlbum' || type == 'Playlist') {
       futures.add(forActions(_loadTracks()));
     } else if (type == 'AudioBook') {
       futures.add(_loadRatings());
-      futures.add(_loadSimilar());
+      futures.add(_loadIfDrawn(DetailSection.moreLikeThis, _loadSimilar));
     } else if (type == 'Audio') {
       futures.add(_loadLyrics());
     } else if (type == 'BoxSet') {
@@ -1325,12 +1332,14 @@ class ItemDetailViewModel extends ChangeNotifier {
         type == 'Trailer' ||
         type == 'Video') {
       futures.add(_loadRatings());
-      futures.add(_loadSimilar());
+      futures.add(_loadIfDrawn(DetailSection.moreLikeThis, _loadSimilar));
       futures.add(forActions(_loadFeatures()));
-      if (type == 'Movie') unawaited(_loadReviews());
+      if (type == 'Movie') {
+        unawaited(_loadIfDrawn(DetailSection.reviews, _loadReviews));
+      }
     } else {
       futures.add(_loadRatings());
-      futures.add(_loadSimilar());
+      futures.add(_loadIfDrawn(DetailSection.moreLikeThis, _loadSimilar));
     }
     unawaited(_settleActions(actionInputs));
     await Future.wait(futures);
@@ -1480,6 +1489,213 @@ class ItemDetailViewModel extends ChangeNotifier {
     return loadAllSeriesEpisodes();
   }
 
+  String? _seriesLookupId;
+  Future<Map<String, dynamic>?>? _seriesLookup;
+
+  /// The series of the current episode or season, asked for once per page
+  /// load and shared by everything on the page that needs it. Null when the
+  /// request fails; a failed request is forgotten so a later ask tries again.
+  Future<Map<String, dynamic>?> _seriesData(String seriesId) {
+    if (_seriesLookupId != seriesId || _seriesLookup == null) {
+      _seriesLookupId = seriesId;
+      late final Future<Map<String, dynamic>?> lookup;
+      lookup = _client.itemsApi.getItem(seriesId).then<Map<String, dynamic>?>(
+        (data) => data,
+        onError: (_) {
+          if (identical(_seriesLookup, lookup)) _seriesLookup = null;
+          return null;
+        },
+      );
+      _seriesLookup = lookup;
+    }
+    return _seriesLookup!;
+  }
+
+  String? _studioLogosFor;
+  Future<List<StudioCompany>?>? _studioLogos;
+
+  /// The item's production companies from TMDB, with their logos, asked for
+  /// once per item. Null without a TMDB id, the plugin or an answer.
+  Future<List<StudioCompany>?> studioLogos() {
+    final item = _item;
+    if (item == null) return Future.value();
+    if (_studioLogosFor == item.id && _studioLogos != null) {
+      return _studioLogos!;
+    }
+    _studioLogosFor = item.id;
+    final tmdbId = item.tmdbId;
+    final tmdbType = TmdbRepository.tmdbMediaTypeForItemType(item.type);
+    if (tmdbType == null ||
+        tmdbId == null ||
+        !GetIt.instance<PluginSyncService>().pluginAvailable) {
+      return _studioLogos = Future.value();
+    }
+    return _studioLogos = _tmdbRepository
+        .getProductionCompanies(tmdbId: tmdbId, type: tmdbType)
+        .then<List<StudioCompany>?>((c) => c, onError: (_) => null);
+  }
+
+  String? _seerrCreditsFor;
+  Future<SeerrPersonCredits?>? _seerrCredits;
+
+  /// A person's credits from Seerr, asked for once per person. Null when the
+  /// item isn't a person Seerr knows, or the lookup fails.
+  Future<SeerrPersonCredits?> seerrPersonCredits() {
+    final item = _item;
+    if (item == null || item.type != 'Person') return Future.value();
+    if (_seerrCreditsFor == item.id && _seerrCredits != null) {
+      return _seerrCredits!;
+    }
+    _seerrCreditsFor = item.id;
+    final personId = int.tryParse(item.tmdbId ?? '');
+    if (personId == null ||
+        !GetIt.instance<PluginSyncService>().seerrAvailable) {
+      return _seerrCredits = Future.value();
+    }
+    return _seerrCredits = () async {
+      try {
+        final repo = await GetIt.instance.getAsync<SeerrRepository>();
+        await repo.ensureInitialized();
+        return await loadSeerrPersonCredits(repo, personId);
+      } catch (e) {
+        debugPrint('Error loading Seerr person credits: $e');
+        return null;
+      }
+    }();
+  }
+
+  final _playbackInfo = <String, Future<PlaybackInfoResult>>{};
+
+  /// How the server would play [itemId] with these tracks, which is what the
+  /// direct play indicator reads. Asked for once per combination; a failed
+  /// request is forgotten so a later ask tries again.
+  Future<PlaybackInfoResult> playbackInfo({
+    required String itemId,
+    required String? mediaSourceId,
+    required int? audioStreamIndex,
+    required int? subtitleStreamIndex,
+    bool hasOtherVersions = false,
+  }) {
+    final key = [
+      itemId,
+      mediaSourceId,
+      audioStreamIndex,
+      subtitleStreamIndex,
+      hasOtherVersions,
+    ].join('|');
+    final cached = _playbackInfo[key];
+    if (cached != null) return cached;
+    final request = _fetchPlaybackInfo(
+      itemId: itemId,
+      mediaSourceId: mediaSourceId,
+      audioStreamIndex: audioStreamIndex,
+      subtitleStreamIndex: subtitleStreamIndex,
+      hasOtherVersions: hasOtherVersions,
+    );
+    _playbackInfo[key] = request;
+    unawaited(
+      request.then<void>(
+        (_) {},
+        onError: (_) {
+          if (identical(_playbackInfo[key], request)) _playbackInfo.remove(key);
+        },
+      ),
+    );
+    return request;
+  }
+
+  Future<PlaybackInfoResult> _fetchPlaybackInfo({
+    required String itemId,
+    required String? mediaSourceId,
+    required int? audioStreamIndex,
+    required int? subtitleStreamIndex,
+    required bool hasOtherVersions,
+  }) async {
+    final profile =
+        GetIt.instance<PlaybackManager>().backend?.getDeviceProfile() ??
+        <String, dynamic>{};
+
+    Future<PlaybackInfoResult> fetch(String? sourceId) async {
+      final request = PlaybackInfoRequest(
+        itemId: itemId,
+        mediaSourceId: sourceId,
+        audioStreamIndex: audioStreamIndex,
+        subtitleStreamIndex: subtitleStreamIndex,
+        deviceProfile: profile,
+        // Cast receiver profiles can carry this as a double, so read it as a
+        // number rather than an int.
+        maxStreamingBitrate: (profile['MaxStreamingBitrate'] as num?)?.toInt(),
+        enableDirectPlay: true,
+        enableDirectStream: true,
+        enableTranscoding: true,
+      );
+      final raw = await _client.playbackApi.getPlaybackInfo(
+        itemId,
+        requestBody: request.toJson(),
+        userId: _client.userId,
+      );
+      return PlaybackInfoResult.fromJson(raw);
+    }
+
+    final result = await fetch(mediaSourceId);
+    if (mediaSourceId == null ||
+        hasOtherVersions ||
+        !result.mediaSources.every((s) => s.isUnprobedPlaceholder)) {
+      return result;
+    }
+
+    // Asked for by id, a channel item's placeholder source comes back alone and
+    // fit only for a transcode, while playback gets the source the server
+    // probes. Report on that one, the same as the resolver plays it. With other
+    // versions on the item the sources that come back would be those, so the
+    // picked one is reported as it is.
+    try {
+      final retry = await fetch(null);
+      final probed = retry.mediaSources
+          .where((s) => s.mediaStreams.isNotEmpty)
+          .toList();
+      if (probed.isEmpty) return result;
+      return PlaybackInfoResult(
+        mediaSources: probed,
+        playSessionId: retry.playSessionId,
+        errorCode: retry.errorCode,
+      );
+    } catch (_) {
+      return result;
+    }
+  }
+
+  /// Whether the page draws [section] for an item of the given type. Left
+  /// unset, every section loads.
+  bool Function(String? itemType, DetailSection section)? drawsSection;
+
+  final _undrawnLoads = <DetailSection, List<Future<void> Function()>>{};
+
+  /// Runs [load] if the page draws [section], else holds it until
+  /// [loadNewlyDrawnSections] finds the page drawing it.
+  Future<void> _loadIfDrawn(
+    DetailSection section,
+    Future<void> Function() load,
+  ) {
+    final draws = drawsSection;
+    if (draws == null || draws(_item?.type, section)) return load();
+    (_undrawnLoads[section] ??= []).add(load);
+    return Future.value();
+  }
+
+  /// Starts the held loads of any section the page draws now, after a style
+  /// or section setting changed.
+  void loadNewlyDrawnSections() {
+    final draws = drawsSection;
+    if (draws == null || _isDisposed) return;
+    for (final section in _undrawnLoads.keys.toList()) {
+      if (!draws(_item?.type, section)) continue;
+      for (final load in _undrawnLoads.remove(section)!) {
+        unawaited(load());
+      }
+    }
+  }
+
   int _castLoadGeneration = 0;
   List<Map<String, dynamic>> _parentActors = const [];
   List<Map<String, dynamic>> get parentActors => _parentActors;
@@ -1492,6 +1708,7 @@ class ItemDetailViewModel extends ChangeNotifier {
       client: _client,
       seasonId: item.seasonId,
       seriesId: item.seriesId,
+      seriesData: _seriesData,
     );
     if (_isDisposed || generation != _castLoadGeneration || actors.isEmpty) return;
     _parentActors = actors;
@@ -1510,6 +1727,7 @@ class ItemDetailViewModel extends ChangeNotifier {
     final actors = await resolveParentCast(
       client: _client,
       seriesId: item.seriesId,
+      seriesData: _seriesData,
     );
     if (_isDisposed || generation != _castLoadGeneration || actors.isEmpty) return;
     _parentActors = actors;
@@ -2841,8 +3059,8 @@ class ItemDetailViewModel extends ChangeNotifier {
 
       if (seriesId != null && season != null && episode != null) {
         try {
-          final seriesData = await _client.itemsApi.getItem(seriesId);
-          final seriesTmdbId = (seriesData['ProviderIds'] as Map?)?['Tmdb']?.toString();
+          final seriesData = await _seriesData(seriesId);
+          final seriesTmdbId = (seriesData?['ProviderIds'] as Map?)?['Tmdb']?.toString();
           if (seriesTmdbId != null && seriesTmdbId.isNotEmpty) {
             final rating = await _tmdbRepository.getEpisodeRating(
               tmdbId: seriesTmdbId,

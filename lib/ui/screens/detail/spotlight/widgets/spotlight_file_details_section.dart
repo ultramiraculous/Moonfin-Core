@@ -9,7 +9,6 @@ import '../../../../../data/models/aggregated_item.dart';
 import '../../../../../data/viewmodels/item_detail_view_model.dart';
 import '../../../../../l10n/app_localizations.dart';
 import '../../../../../preference/user_preferences.dart';
-import '../../../../../util/detail_playback_info.dart';
 import '../../../../../util/detail_track_highlight.dart';
 import '../../../../../util/direct_play_reasons_formatter.dart';
 import '../../../../../util/media_source_summary.dart';
@@ -110,7 +109,7 @@ class _SpotlightFileDetailsSectionState
         activeAudioIndex: effectiveAudio,
       );
 
-      final parsed = await fetchDetailPlaybackInfo(
+      final parsed = await widget.vm.playbackInfo(
         itemId: widget.item.id,
         mediaSourceId: widget.mediaSource['Id']?.toString(),
         audioStreamIndex: widget.vm.selectedAudioIndex ?? effectiveAudio,

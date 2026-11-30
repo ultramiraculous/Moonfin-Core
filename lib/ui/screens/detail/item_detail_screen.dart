@@ -65,7 +65,6 @@ import 'person_links_row.dart';
 import 'playlist_sort_filter_bar.dart';
 import '../../widgets/skeleton/skeleton_detail_screen.dart';
 import '../../widgets/skeleton/skeleton_shimmer.dart';
-import '../../../data/repositories/seerr_repository.dart';
 import '../../../data/services/seerr/seerr_api_models.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../util/error_message.dart';
@@ -401,8 +400,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
       cardItem: widget.cardItem,
     );
     _viewModel.seerrOnlyTitle = widget.seerrTitle;
-    _viewModel.addListener(_onChanged);
     _sectionVisibility = DetailSectionVisibility.of(_prefs);
+    _viewModel.drawsSection = (type, section) =>
+        _sectionVisibility.shows(section) &&
+        detailStyleDrawsSection(_style, type, section);
+    _viewModel.addListener(_onChanged);
     _prefs.addListener(_onPrefsChanged);
     GetIt.instance<PluginSyncService>().addListener(_onPrefsChanged);
     if (GetIt.instance.isRegistered<IncompleteRecordingsService>()) {
@@ -685,6 +687,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
     _sectionVisibility = sections;
     setState(() {});
     _maybeLoadParentCollections();
+    _viewModel.loadNewlyDrawnSections();
     if (sectionsChanged) _recoverFocusAfterSectionChange();
   }
 
@@ -1248,11 +1251,6 @@ class _DetailContentState extends State<_DetailContent> {
   Future<void> _loadSeerrAppearances() async {
     final item = widget.viewModel.item;
     if (item == null || item.type != 'Person') return;
-    final tmdbId = item.tmdbId;
-    if (tmdbId == null || tmdbId.isEmpty) return;
-    if (!GetIt.instance<PluginSyncService>().seerrAvailable) {
-      return;
-    }
 
     if (mounted) {
       setState(() {
@@ -1261,21 +1259,12 @@ class _DetailContentState extends State<_DetailContent> {
       });
     }
 
-    try {
-      final repo = await GetIt.instance.getAsync<SeerrRepository>();
-      await repo.ensureInitialized();
-      final personId = int.tryParse(tmdbId);
-      if (personId != null) {
-        final credits = await loadSeerrPersonCredits(repo, personId);
-        if (mounted) {
-          setState(() {
-            _seerrAppearances = credits.cast;
-            _seerrCrewCredits = credits.crew;
-          });
-        }
-      }
-    } catch (e) {
-      debugPrint('Error loading Seerr appearances: $e');
+    final credits = await widget.viewModel.seerrPersonCredits();
+    if (mounted && credits != null) {
+      setState(() {
+        _seerrAppearances = credits.cast;
+        _seerrCrewCredits = credits.crew;
+      });
     }
   }
 
