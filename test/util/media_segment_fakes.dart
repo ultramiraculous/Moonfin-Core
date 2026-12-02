@@ -7,10 +7,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Serves one list of raw media segments; everything else is unimplemented.
 class FakeItemsApi implements ItemsApi {
   List<Map<String, dynamic>> segments = const [];
+  int segmentRequests = 0;
 
   @override
   dynamic noSuchMethod(Invocation invocation) {
     if (invocation.memberName == #getMediaSegments) {
+      segmentRequests++;
       return Future<List<Map<String, dynamic>>>.value(segments);
     }
     return super.noSuchMethod(invocation);

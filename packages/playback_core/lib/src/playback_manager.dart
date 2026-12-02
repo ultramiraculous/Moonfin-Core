@@ -710,6 +710,10 @@ class PlaybackManager implements AudioOwnable {
   final _liveRecoveryStatusController =
       StreamController<LiveRecoveryStatus?>.broadcast();
   final _volumeController = StreamController<double>.broadcast();
+  final _resolvedController = StreamController<
+    ({String itemId, StreamResolutionResult resolution})
+  >.broadcast();
+  String? _currentResolutionItemId;
   PlaybackBringupState _bringupState = const PlaybackBringupState.idle();
   LiveRecoveryStatus? _liveRecoveryStatus;
 
@@ -831,6 +835,14 @@ class PlaybackManager implements AudioOwnable {
   Stream<LiveRecoveryStatus?> get liveRecoveryStatusStream =>
       _liveRecoveryStatusController.stream;
   StreamResolutionResult? get currentResolution => _currentResolution;
+
+  /// The queue item [currentResolution] was resolved for.
+  String? get currentResolutionItemId =>
+      _currentResolution == null ? null : _currentResolutionItemId;
+
+  /// Each stream resolved for playback, with the item it belongs to.
+  Stream<({String itemId, StreamResolutionResult resolution})>
+  get resolvedStream => _resolvedController.stream;
 
   /// Whether a stream that lost its connection is being reopened, for a
   /// screen to say so rather than show a plain buffering spinner.
@@ -3819,6 +3831,8 @@ class PlaybackManager implements AudioOwnable {
     }
 
     _currentResolution = resolution;
+    _currentResolutionItemId = itemId;
+    _resolvedController.add((itemId: itemId, resolution: resolution));
     _ownedPlaySessionId = resolution.playSessionId;
     _streamsOutdatedItemId = null;
     _lastPlaybackItem = item;
@@ -6190,6 +6204,7 @@ class PlaybackManager implements AudioOwnable {
     _credentialsReopenTimer?.cancel();
     _reconnectingController.close();
     _volumeController.close();
+    _resolvedController.close();
     for (final backend in _retainedBackends.toList()) {
       backend.dispose();
     }

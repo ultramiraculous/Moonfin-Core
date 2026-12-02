@@ -218,6 +218,10 @@ class _Manager extends PlaybackManager {
   @override
   StreamResolutionResult? get currentResolution => resolution;
 
+  @override
+  String? get currentResolutionItemId =>
+      (queueService.currentItem as AggregatedItem?)?.id;
+
   // The real calls run too, since they record the viewer's pause.
   @override
   Future<void> pause() async {

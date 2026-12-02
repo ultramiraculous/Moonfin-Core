@@ -244,6 +244,7 @@ class JellyfinMediaStreamResolver implements MediaStreamResolver {
       videoRangeType: videoRangeType,
       mediaType: mediaType,
       normalizationGainDb: normalizationGainDb,
+      hasSegments: source.hasSegments,
       externalSubtitles: authedSubs,
       embeddedTextSubtitles: embeddedTextSubs,
       mediaStreams: source.mediaStreams,

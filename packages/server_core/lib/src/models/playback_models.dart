@@ -113,6 +113,9 @@ class PlaybackMediaSource {
   final int? defaultSubtitleStreamIndex;
   final List<String> transcodingReasons;
 
+  /// Jellyfin's `HasSegments` (10.10). Null when the server doesn't send it.
+  final bool? hasSegments;
+
   /// When the stream began, for a recording that's still being written.
   final DateTime? wallClockStart;
 
@@ -136,6 +139,7 @@ class PlaybackMediaSource {
     this.defaultAudioStreamIndex,
     this.defaultSubtitleStreamIndex,
     this.transcodingReasons = const [],
+    this.hasSegments,
     this.wallClockStart,
   });
 
@@ -164,6 +168,7 @@ class PlaybackMediaSource {
             ? PlayMethod.fromServerString(json['PlayMethod'] as String?)
             : null,
         transcodingReasons: _parseTranscodingReasons(json),
+        hasSegments: json['HasSegments'] as bool?,
         wallClockStart: parseServerDate(json['WallClockStart']),
       );
 
