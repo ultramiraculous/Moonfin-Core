@@ -85,6 +85,26 @@ void main() {
     expect(store.saved, isEmpty);
   });
 
+  test('a server that reports a new version is saved with it', () async {
+    routes = {
+      '/System/Info/Public': {
+        'ServerName': 'Media',
+        'ProductName': 'Jellyfin Server',
+        'Version': '12.4.0',
+        'Id': 'abc',
+      },
+    };
+
+    final checked = await ServerRepository(
+      store,
+      factory,
+    ).withCheckedType(saved(ServerType.jellyfin));
+
+    expect(checked.serverType, ServerType.jellyfin);
+    expect(checked.version, '12.4.0');
+    expect(store.saved.single.version, '12.4.0');
+  });
+
   test('a server that does not answer keeps its saved type', () async {
     final unreachable = saved(
       ServerType.jellyfin,
