@@ -29,17 +29,23 @@ import 'api/jellyfin_syncplay_api.dart';
 
 class JellyfinMediaServerClient extends MediaServerClient {
   final Dio _dio;
+  final String Function()? _acceptLanguage;
 
   @override
   final DeviceInfo deviceInfo;
 
   /// [interceptors] run after the client's own, so a test or a diagnostics
   /// harness sees each request as sent, auth header included.
+  ///
+  /// [acceptLanguage] gives the language tag sent as `Accept-Language`, so a
+  /// server that localizes its own strings answers in the app's language.
   JellyfinMediaServerClient({
     required String baseUrl,
     required this.deviceInfo,
+    String Function()? acceptLanguage,
     List<Interceptor> interceptors = const [],
-  }) : _dio = Dio(BaseOptions(
+  }) : _acceptLanguage = acceptLanguage,
+       _dio = Dio(BaseOptions(
          baseUrl: baseUrl,
          followRedirects: false,
          // Only the connect. Waiting for a free slot happens before this
@@ -92,6 +98,10 @@ class JellyfinMediaServerClient extends MediaServerClient {
           deviceInfo: deviceInfo,
           accessToken: _accessToken,
         );
+        final language = _acceptLanguage?.call();
+        if (language != null && language.isNotEmpty) {
+          options.headers['Accept-Language'] = language;
+        }
         if (!_isProgressPing(options.uri)) {
           ServerLog.network('→ ${options.method} ${options.uri}');
         }
