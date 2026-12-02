@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 
 import '../models/media_segment.dart';
@@ -27,6 +28,8 @@ class MediaSegmentService {
   /// segment once, until a real rewind to its start, cannot loop.
   final Set<MediaSegment> _autoSkipped = <MediaSegment>{};
 
+  int _loadGeneration = 0;
+
   List<MediaSegment> get segments => _segments;
   MediaSegment? get activeSegment => _activeSegment;
 
@@ -34,21 +37,59 @@ class MediaSegmentService {
 
   bool get isSupported => _featureDetector.supportsSkipSegments;
 
-  Future<void> loadSegments(String itemId) async {
+  /// Fetches [itemId]'s segments. With [playback], a Jellyfin server's
+  /// PlaybackInfo is awaited first, and a source without segments skips the
+  /// request.
+  Future<void> loadSegments(String itemId, {PlaybackManager? playback}) async {
+    final generation = ++_loadGeneration;
     _segments = [];
     _activeSegment = null;
     _autoSkipped.clear();
     if (!isSupported) return;
 
+    if (playback != null && _featureDetector.supportsHasSegments) {
+      final hasSegments = await _resolvedHasSegments(
+        playback,
+        itemId,
+        generation,
+      );
+      if (generation != _loadGeneration || hasSegments == false) return;
+    }
+
     try {
       final raw = await _client.itemsApi.getMediaSegments(itemId);
+      if (generation != _loadGeneration) return;
       _segments = raw.map((e) => MediaSegment.fromJson(e)).toList();
     } catch (_) {
-      _segments = [];
+      if (generation == _loadGeneration) _segments = [];
+    }
+  }
+
+  /// The `HasSegments` of the source [playback] resolves for [itemId]. Null
+  /// when the server doesn't say, no resolution arrives, or a newer load
+  /// started meanwhile.
+  Future<bool?> _resolvedHasSegments(
+    PlaybackManager playback,
+    String itemId,
+    int generation,
+  ) async {
+    if (playback.currentResolutionItemId == itemId) {
+      return playback.currentResolution?.hasSegments;
+    }
+    try {
+      final resolved = await playback.resolvedStream
+          .firstWhere(
+            (r) => r.itemId == itemId || generation != _loadGeneration,
+          )
+          .timeout(const Duration(seconds: 30));
+      return resolved.itemId == itemId ? resolved.resolution.hasSegments : null;
+    } catch (_) {
+      return null;
     }
   }
 
   void clear() {
+    _loadGeneration++;
     _segments = [];
     _activeSegment = null;
     _autoSkipped.clear();

@@ -68,6 +68,7 @@ import '../../../data/services/cast/native_airplay_channel.dart';
 import '../../../data/services/cast/native_cast_channel.dart';
 import '../../../data/services/cast/native_dlna_channel.dart';
 import '../../../data/services/media_segment_service.dart';
+import '../../../data/services/server_features.dart';
 import '../../../data/services/media_server_client_factory.dart';
 import '../../../data/services/plugin_sync_service.dart';
 import '../../../data/services/theme_music_service.dart';
@@ -754,7 +755,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         : GetIt.instance<MediaServerClient>();
     return MediaSegmentService(
       client,
-      client.features,
+      featuresForServer(client, item?.serverId),
       _prefs,
     );
   }
@@ -1870,8 +1871,12 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final trickplayLoad = _loadTrickplayInfo(item);
     _applyChapters();
     if (item is AggregatedItem) {
-      _segmentService = _createSegmentService(item);
-      await _segmentService.loadSegments(item.id);
+      final service = _createSegmentService(item);
+      _segmentService = service;
+      await service.loadSegments(item.id, playback: _manager);
+      if (mounted && identical(_segmentService, service)) {
+        _checkSegments(_state.position);
+      }
     }
     unawaited(_ensureChaptersForCurrentItem());
     await trickplayLoad;

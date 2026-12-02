@@ -54,6 +54,19 @@ void main() {
     );
   });
 
+  group('supportsHasSegments', () {
+    test('is on from Jellyfin 10.10', () {
+      expect(_detector(ServerType.jellyfin, '10.10.0').supportsHasSegments, isTrue);
+      expect(_detector(ServerType.jellyfin, '12.0.0').supportsHasSegments, isTrue);
+    });
+
+    test('is off before 10.10 and on other servers', () {
+      expect(_detector(ServerType.jellyfin, '10.9.11').supportsHasSegments, isFalse);
+      expect(_detector(ServerType.emby, '4.9.1.0').supportsHasSegments, isFalse);
+      expect(_detector(ServerType.silo, '').supportsHasSegments, isFalse);
+    });
+  });
+
   test('Jellyfin keeps its existing flags', () {
     final f = _for(ServerType.jellyfin);
     expect(f.supportsSyncPlay, isTrue);

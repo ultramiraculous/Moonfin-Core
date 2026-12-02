@@ -18,6 +18,7 @@ import '../../data/utils/trickplay_headers.dart';
 import '../../data/models/media_segment.dart';
 import '../../data/services/media_segment_service.dart';
 import '../../data/services/media_server_client_factory.dart';
+import '../../data/services/server_features.dart';
 import '../../l10n/app_localizations.dart';
 import '../../playback/hdr_composition.dart';
 import '../../playback/media_kit_player_backend.dart';
@@ -311,11 +312,14 @@ class _VideoMiniPlayerBarState extends State<_VideoMiniPlayerBar> {
     final client = _clientFor(item);
     final service = MediaSegmentService(
       client,
-      client.features,
+      featuresForServer(client, item.serverId),
       _prefs,
     );
     _segments = service;
-    await service.loadSegments(item.id);
+    await service.loadSegments(item.id, playback: _manager);
+    if (mounted && identical(_segments, service)) {
+      _checkSegments(_state.position);
+    }
   }
 
   void _checkSegments(Duration position) {

@@ -105,6 +105,23 @@ void main() {
     });
   });
 
+  group('PlaybackMediaSource HasSegments', () {
+    test('reads the flag when the server sends it', () {
+      expect(
+        PlaybackMediaSource.fromJson({'Id': '1', 'HasSegments': false}).hasSegments,
+        isFalse,
+      );
+      expect(
+        PlaybackMediaSource.fromJson({'Id': '1', 'HasSegments': true}).hasSegments,
+        isTrue,
+      );
+    });
+
+    test('is null when the server leaves it out', () {
+      expect(PlaybackMediaSource.fromJson({'Id': '1'}).hasSegments, isNull);
+    });
+  });
+
   group('PlaybackMediaSource placeholder', () {
     test('a source with no streams that only transcodes is one', () {
       final source = PlaybackMediaSource.fromJson({

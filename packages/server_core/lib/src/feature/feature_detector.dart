@@ -34,6 +34,9 @@ class FeatureDetector {
   /// their own markers.
   bool get supportsSkipSegments => true;
 
+  /// Jellyfin's `HasSegments` on each PlaybackInfo media source, from 10.10.
+  bool get supportsHasSegments => _isJellyfin && _versionAtLeast(10, 10);
+
   /// Signing in with a code (Jellyfin's Quick Connect, Silo's device sign-in)
   /// and approving another device's code.
   bool get supportsQuickConnect => _isJellyfin || _isSilo;

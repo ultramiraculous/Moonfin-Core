@@ -41,6 +41,10 @@ class StreamResolutionResult {
   final String? videoRangeType;
   final String mediaType;
   final double? normalizationGainDb;
+
+  /// Whether the server has media segments for this source. Null when the
+  /// server doesn't say.
+  final bool? hasSegments;
   final List<ExternalSubtitle> externalSubtitles;
 
   /// Embedded SRT and WebVTT tracks the server can serve as files, offered
@@ -108,6 +112,7 @@ class StreamResolutionResult {
     this.videoRangeType,
     this.mediaType = 'video',
     this.normalizationGainDb,
+    this.hasSegments,
     this.externalSubtitles = const [],
     this.embeddedTextSubtitles = const [],
     this.mediaStreams = const [],
