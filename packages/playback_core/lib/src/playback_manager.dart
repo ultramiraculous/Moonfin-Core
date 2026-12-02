@@ -5975,8 +5975,9 @@ class PlaybackManager implements AudioOwnable {
     _playbackStartTime = clock();
     _waitingForMedia = true;
     ++_playbackSessionToken;
+    final offlineMetadata = _offlineMetadataByUrl[url];
     final offlineStreams =
-        (_offlineMetadataByUrl[url]?['MediaStreams'] as List?)
+        (offlineMetadata?['MediaStreams'] as List?)
             ?.cast<Map<String, dynamic>>() ??
         const <Map<String, dynamic>>[];
     try {
@@ -5986,6 +5987,10 @@ class PlaybackManager implements AudioOwnable {
           mediaStreams: offlineStreams,
           audioStreamIndex: _audioStreamIndex,
           subtitleStreamIndex: _subtitleStreamIndex,
+          normalizationGainDb:
+              MediaStreamResolver.extractItemNormalizationGainDb(
+                offlineMetadata,
+              ),
           audioLike: _isAudioLikeItem(url),
         ),
         startPosition: startPosition,

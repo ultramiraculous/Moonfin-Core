@@ -216,6 +216,7 @@ class JellyfinMediaStreamResolver implements MediaStreamResolver {
         .map((stream) => stream['VideoRangeType']?.toString())
         .firstWhere((value) => value != null && value.isNotEmpty, orElse: () => null);
     final normalizationGainDb =
+        MediaStreamResolver.extractItemNormalizationGainDb(mediaItem) ??
         MediaStreamResolver.extractNormalizationGainDb(source.mediaStreams);
     final requestHeaders = _isServerUrl(url)
         ? _buildRequestHeaders()
