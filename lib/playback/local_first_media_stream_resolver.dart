@@ -158,9 +158,9 @@ class LocalFirstMediaStreamResolver extends MediaStreamResolver
           local.mediaStreams,
           fallbackUrl: local.url,
         ),
-        normalizationGainDb: MediaStreamResolver.extractNormalizationGainDb(
-          local.mediaStreams,
-        ),
+        normalizationGainDb:
+            MediaStreamResolver.extractItemNormalizationGainDb(mediaItem) ??
+            MediaStreamResolver.extractNormalizationGainDb(local.mediaStreams),
         externalSubtitles: [
           for (final sub in local.externalSubtitles)
             ExternalSubtitle(

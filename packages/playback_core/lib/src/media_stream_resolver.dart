@@ -543,6 +543,15 @@ abstract class MediaStreamResolver {
     return null;
   }
 
+  /// Loudness gain the server put on the item itself, falling back to its
+  /// album's gain when the track has none.
+  static double? extractItemNormalizationGainDb(dynamic mediaItem) {
+    final raw = _rawItem(mediaItem);
+    if (raw == null) return null;
+    return _parseGain(raw['NormalizationGain']) ??
+        _parseGain(raw['AlbumNormalizationGain']);
+  }
+
   static double? _parseGain(dynamic value) {
     if (value is num) {
       return value.toDouble();
