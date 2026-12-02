@@ -22,6 +22,7 @@ import '../../../data/utils/trickplay_headers.dart';
 import '../../../data/models/trickplay_info.dart';
 import '../../../data/services/log_service.dart';
 import '../../../data/services/media_segment_service.dart';
+import '../../../data/services/server_features.dart';
 import '../../../data/services/media_server_client_factory.dart';
 import '../../../data/repositories/item_mutation_repository.dart';
 import '../../../auth/repositories/user_repository.dart';
@@ -1108,13 +1109,25 @@ class _AppleTvPlayerHostScreenState extends State<AppleTvPlayerHostScreen>
       final prefs = GetIt.instance<UserPreferences>();
       final service = MediaSegmentService(
         client,
-        client.features,
+        featuresForServer(
+          client,
+          item is AggregatedItem ? item.serverId : null,
+        ),
         prefs,
       );
       _segmentService = service;
       _segmentsLoadedForItemId = id;
       unawaited(
-        service.loadSegments(id).then((_) {
+        service.loadSegments(id, playback: manager).then((_) {
+          if (mounted &&
+              identical(_segmentService, service) &&
+              !_exiting &&
+              (!_isCinemaPreroll || !_cinemaSkip.enabled)) {
+            _prompts?.onPositionTick(
+              manager.state.position,
+              manager.state.duration,
+            );
+          }
           if (!GetIt.instance.isRegistered<LogService>()) return;
           GetIt.instance<LogService>().media(
             'Loaded ${service.segments.length} media segments for $id on '
