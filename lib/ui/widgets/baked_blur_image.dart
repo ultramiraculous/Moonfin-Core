@@ -110,10 +110,10 @@ class _BakedBlurImageState extends State<BakedBlurImage> {
     // the box, so the sigma follows that scale.
     final sigma = widget.sigma * fitted.source.width / fitted.destination.width;
     // Blurred, the image has no detail finer than its sigma, so the bake
-    // shrinks until the sigma is 2 pixels and looks the same. On the web,
+    // shrinks until the sigma is 8 pixels and looks the same. On the web,
     // toImageSync reads every pixel back from the GPU, and a full-size bake
     // stalls a frame each time the backdrop changes.
-    final shrink = math.min(1.0, 2 / sigma);
+    final shrink = math.min(1.0, 8 / sigma);
     final width = math.max(1, (source.width * shrink).round());
     final height = math.max(1, (source.height * shrink).round());
     final recorder = ui.PictureRecorder();
