@@ -3,6 +3,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/services/background_service.dart';
 import '../../../preference/user_preferences.dart';
+import '../../../util/artwork_request_size.dart';
 import '../../widgets/baked_gradient.dart';
 import '../../widgets/bounded_network_image.dart';
 import '../../widgets/fullscreen_backdrop_switcher.dart';
@@ -123,15 +124,18 @@ class HomeBackdrop extends StatelessWidget {
 
   Widget _blurredImage(BuildContext context, String imageUrl, double blur) {
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final pixelRatio = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.0);
+    final pixelRatio = artworkDevicePixelRatio(
+      MediaQuery.devicePixelRatioOf(context),
+    );
     final targetPxWidth =
         (blur > 0
                 ? viewportWidth * pixelRatio * 0.6
                 : viewportWidth * pixelRatio)
             .round();
-    final maxWidth = targetPxWidth < 480
-        ? 480
-        : (targetPxWidth > 1280 ? 1280 : targetPxWidth);
+    final maxWidth = targetPxWidth.clamp(
+      480,
+      BackgroundService.backdropMaxWidth,
+    );
     return BoundedNetworkImage(
       imageUrl: imageUrl,
       scale: blur > 0 ? 0.3 : 1.0,
