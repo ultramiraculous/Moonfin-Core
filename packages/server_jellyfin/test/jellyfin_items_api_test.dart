@@ -263,4 +263,59 @@ void main() {
       'IsPublic': false,
     });
   });
+
+  test('item collections come from the server in one request', () async {
+    final requests = <RequestOptions>[];
+    final dio = Dio()
+      ..interceptors.add(
+        _FakeServer((options, handler) {
+          requests.add(options);
+          handler.resolve(
+            Response(
+              requestOptions: options,
+              data: <String, dynamic>{
+                'Items': [
+                  {'Id': 'set-1', 'Name': 'Alien Collection', 'Type': 'BoxSet'},
+                ],
+                'TotalRecordCount': 1,
+              },
+            ),
+          );
+        }),
+      );
+
+    final collections = await JellyfinItemsApi(
+      dio,
+      () => 'user-1',
+    ).getItemCollections('movie-1', fields: 'ProviderIds');
+
+    expect(requests.single.path, '/Items/movie-1/Collections');
+    expect(requests.single.queryParameters['UserId'], 'user-1');
+    expect(requests.single.queryParameters['Fields'], 'ProviderIds');
+    expect(collections, [
+      {'Id': 'set-1', 'Name': 'Alien Collection', 'Type': 'BoxSet'},
+    ]);
+  });
+
+  test('a server without item collections is asked only once', () async {
+    var calls = 0;
+    final dio = Dio()
+      ..interceptors.add(
+        _FakeServer((options, handler) {
+          calls++;
+          handler.reject(
+            DioException(
+              requestOptions: options,
+              response: Response(requestOptions: options, statusCode: 404),
+              type: DioExceptionType.badResponse,
+            ),
+          );
+        }),
+      );
+    final api = JellyfinItemsApi(dio, () => 'user-1');
+
+    expect(await api.getItemCollections('movie-1'), isNull);
+    expect(await api.getItemCollections('movie-2'), isNull);
+    expect(calls, 1);
+  });
 }
