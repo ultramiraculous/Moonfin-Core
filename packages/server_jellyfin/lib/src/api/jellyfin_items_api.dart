@@ -1,9 +1,13 @@
 import 'package:dio/dio.dart';
 import 'package:server_core/server_core.dart';
 
-class JellyfinItemsApi implements ItemsApi {
+class JellyfinItemsApi implements ItemsApi, ItemCollectionsApi {
   final Dio _dio;
   final String Function() _getUserId;
+
+  /// Set once the server answers `/Items/{id}/Collections` with a 404,
+  /// which servers before 12.0 do.
+  bool _itemCollectionsUnsupported = false;
 
   JellyfinItemsApi(this._dio, this._getUserId);
 
@@ -187,6 +191,31 @@ class JellyfinItemsApi implements ItemsApi {
         .whereType<Map>()
         .map((e) => e.cast<String, dynamic>())
         .toList(growable: false);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>?> getItemCollections(
+    String itemId, {
+    String? fields,
+  }) async {
+    if (_itemCollectionsUnsupported) return null;
+    try {
+      final response = await _dio.get(
+        '/Items/$itemId/Collections',
+        queryParameters: {'UserId': _getUserId(), 'Fields': ?fields},
+      );
+      final data = response.data;
+      if (data is! Map) return null;
+      return ((data['Items'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList(growable: false);
+    } on DioException catch (error) {
+      if (error.response?.statusCode == 404) {
+        _itemCollectionsUnsupported = true;
+      }
+      return null;
+    }
   }
 
   @override
