@@ -499,6 +499,52 @@ void main() {
       });
     });
 
+    test('reopens at a seek back made while it waits to retry', () {
+      final resolver = _Resolver();
+      _withPlayback(resolver, (async, manager, backend, service) {
+        backend.errors.add({
+          'event': 'playerError',
+          'kind': 'network',
+          'recoverable': true,
+        });
+        async.flushMicrotasks();
+        expect(manager.isReconnecting, isTrue);
+
+        unawaited(manager.seekTo(const Duration(minutes: 5)));
+        async.elapse(const Duration(seconds: 1));
+
+        expect(resolver.requests.single.position, const Duration(minutes: 5));
+        expect(backend.seeks, isEmpty);
+        expect(manager.isReconnecting, isFalse);
+      });
+    });
+
+    test('seeks once it reopens to a seek made while an attempt resolves', () {
+      final resolver = _Resolver();
+      _withPlayback(resolver, (async, manager, backend, service) {
+        final gate = resolver.replanGate = Completer<void>();
+        backend.errors.add({
+          'event': 'playerError',
+          'kind': 'network',
+          'recoverable': true,
+        });
+        async.elapse(const Duration(seconds: 1));
+        expect(resolver.requests, hasLength(1));
+
+        unawaited(manager.seekTo(const Duration(minutes: 5)));
+        unawaited(manager.seekTo(const Duration(minutes: 8)));
+        async.flushMicrotasks();
+        expect(backend.seeks, isEmpty);
+
+        gate.complete();
+        async.flushMicrotasks();
+
+        expect(resolver.requests.first.position, const Duration(minutes: 20));
+        expect(backend.seeks, [const Duration(minutes: 8)]);
+        expect(manager.isReconnecting, isFalse);
+      });
+    });
+
     test('backs off, then gives the stream up once the budget is spent', () {
       final resolver = _Resolver();
       _withPlayback(resolver, (async, manager, backend, service) {
