@@ -596,9 +596,10 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
             .map((n) {
               final box = n.context!.findRenderObject() as RenderBox?;
               final pos = box?.localToGlobal(Offset.zero);
-              return (node: n, x: pos?.dx ?? -1.0);
+              return (node: n, x: pos?.dx);
             })
-            .where((item) => item.x > 0)
+            .where((item) => item.x != null)
+            .map((item) => (node: item.node, x: item.x!))
             .toList()
           ..sort((a, b) => a.x.compareTo(b.x));
 
@@ -1495,6 +1496,7 @@ class _TopToolbarState extends State<TopToolbar> with RouteAware {
                 order: (order++).toDouble(),
                 child: ExpandableIconButton(
                   key: const ValueKey('toolbar_search'),
+                  selected: _isActive(Destinations.search),
                   forceExpanded: alwaysExpanded,
                   icon: Icons.search_rounded,
                   label: l10n.search,
@@ -2263,7 +2265,9 @@ class _ToolbarLibrariesTriggerButtonState
   @override
   Widget build(BuildContext context) {
     final isLeanback = PlatformDetection.useLeanbackUi;
-    final showLabel = _focused || _hovered || widget.alwaysExpanded;
+    final fixedSlot = navUsesFixedSlots(context, widget.alwaysExpanded);
+    final showLabel =
+        widget.alwaysExpanded || ((_focused || _hovered) && !fixedSlot);
     final iconSize =
         24.0 * _prefs.get(UserPreferences.desktopUiScale).scaleFactor;
 
@@ -2343,8 +2347,13 @@ class _ToolbarLibrariesTriggerButtonState
                     ),
                   ),
                 )
-              : AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
+              : NavFocusCaption(
+            label: widget.label,
+            visible: fixedSlot && _focused,
+            child: AnimatedContainer(
+            duration: fixedSlot
+                ? Duration.zero
+                : const Duration(milliseconds: 150),
             curve: Curves.easeOut,
             constraints: const BoxConstraints(minHeight: 44),
             padding: EdgeInsets.symmetric(horizontal: showLabel ? 18 : 10),
@@ -2376,6 +2385,7 @@ class _ToolbarLibrariesTriggerButtonState
                 ],
               ],
             ),
+          ),
           ),
         ),
       ),
