@@ -14,6 +14,7 @@ Map<String, dynamic> _arrItem({
   required int season,
   required int episode,
   required String downloadId,
+  int? tvdbId,
   String trackedDownloadState = 'downloading',
   String status = 'downloading',
   int sizeLeft = _gb,
@@ -28,6 +29,7 @@ Map<String, dynamic> _arrItem({
   'downloadId': downloadId,
   'seasonNumber': season,
   'episodeNumber': episode,
+  'episodeTvdbId': ?tvdbId,
   'statusMessages': <Object>[],
 };
 
@@ -69,7 +71,12 @@ SeerrMediaDetailState _series({
       : null,
 );
 
-AggregatedItem _libraryItem(String type, {int? season, int? index}) =>
+AggregatedItem _libraryItem(
+  String type, {
+  int? season,
+  int? index,
+  String? tvdbId,
+}) =>
     AggregatedItem(
       id: 'x',
       serverId: 's',
@@ -78,6 +85,7 @@ AggregatedItem _libraryItem(String type, {int? season, int? index}) =>
         'Name': 'x',
         'IndexNumber': ?index,
         'ParentIndexNumber': ?season,
+        if (tvdbId != null) 'ProviderIds': {'Tvdb': tvdbId},
       },
     );
 
@@ -171,6 +179,76 @@ void main() {
       isNotNull,
     );
     expect(state.forPart(const SeerrSeriesPart(6)).hdDownload, isNull);
+  });
+
+  group('a library numbered differently from Sonarr', () {
+    // Sonarr's S1E4 is the library's S2E1, e.g. an anime in absolute order.
+    final state = _series(
+      arrItems: [
+        _arrItem(
+          id: 1,
+          season: 1,
+          episode: 4,
+          downloadId: 'A',
+          tvdbId: 7712345,
+        ),
+      ],
+    );
+
+    test('matches the episode by its TVDB id', () {
+      expect(
+        state
+            .forPart(
+              const SeerrSeriesPart(2, episode: 1, episodeTvdbId: 7712345),
+            )
+            .hdDownload,
+        isNotNull,
+      );
+    });
+
+    test("stays off the episode that only shares Sonarr's numbers", () {
+      expect(
+        state
+            .forPart(
+              const SeerrSeriesPart(1, episode: 4, episodeTvdbId: 7799999),
+            )
+            .hdDownload,
+        isNull,
+      );
+    });
+
+    test('falls back to the numbers when the library has no TVDB id', () {
+      expect(
+        state.forPart(const SeerrSeriesPart(1, episode: 4)).hdDownload,
+        isNotNull,
+      );
+    });
+  });
+
+  test("Seerr's own download status matches by the episode's TVDB id", () {
+    final items = [
+      SeerrDownloadingItem.fromJson({
+        'size': 2 * _gb,
+        'sizeLeft': _gb,
+        'downloadId': 'A',
+        'status': 'downloading',
+        'episode': {'seasonNumber': 1, 'episodeNumber': 4, 'tvdbId': 7712345},
+      }),
+    ];
+    expect(items.single.episodeTvdbId, 7712345);
+    final state = _series(downloadStatus: items, withQueue: false);
+    expect(
+      state
+          .forPart(const SeerrSeriesPart(2, episode: 1, episodeTvdbId: 7712345))
+          .hdDownload,
+      isNotNull,
+    );
+    expect(
+      state
+          .forPart(const SeerrSeriesPart(1, episode: 4, episodeTvdbId: 7799999))
+          .hdDownload,
+      isNull,
+    );
   });
 
   test("a request card counts only its own seasons from Seerr's status", () {
@@ -326,6 +404,15 @@ void main() {
       expect(
         seerrSeriesPartOf(_libraryItem('Episode', season: 38, index: 1)),
         const SeerrSeriesPart(38, episode: 1),
+      );
+    });
+
+    test("an episode carries the library's TVDB id", () {
+      expect(
+        seerrSeriesPartOf(
+          _libraryItem('Episode', season: 2, index: 1, tvdbId: '7712345'),
+        ),
+        const SeerrSeriesPart(2, episode: 1, episodeTvdbId: 7712345),
       );
     });
 
