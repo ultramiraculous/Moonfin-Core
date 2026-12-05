@@ -256,6 +256,7 @@ void main() {
     'playerSwipeGestures',
     'playerZoomMode',
     'playlistPosterSize',
+    'playlistsGroupByType',
     'playlistsRowShowEpisodes',
     'playlistsRowSortBy',
     'playlistsRowSortOrder',
