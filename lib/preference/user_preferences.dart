@@ -646,6 +646,7 @@ class UserPreferences extends ChangeNotifier {
     'pref_live_direct',
     'pref_max_bitrate',
     'pref_max_video_resolution',
+    'pref_playlists_group_by_type',
     'pref_playlists_row_show_episodes',
     'pref_playlists_row_sort_by',
     'pref_playlists_row_sort_order',
