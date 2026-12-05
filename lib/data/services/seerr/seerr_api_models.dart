@@ -194,6 +194,8 @@ class SeerrDownloadingItem {
   final int? seasonNumber;
   @JsonKey(readValue: _readEpisodeField)
   final int? episodeNumber;
+  @JsonKey(name: 'tvdbId', readValue: _readEpisodeField)
+  final int? episodeTvdbId;
 
   const SeerrDownloadingItem({
     this.size,
@@ -203,6 +205,7 @@ class SeerrDownloadingItem {
     this.timeLeft,
     this.seasonNumber,
     this.episodeNumber,
+    this.episodeTvdbId,
   });
 
   factory SeerrDownloadingItem.fromJson(Map<String, dynamic> json) =>
