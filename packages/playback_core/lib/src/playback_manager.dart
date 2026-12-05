@@ -406,6 +406,9 @@ class PlaybackManager implements AudioOwnable {
   bool get _reconnectInFlight =>
       _reconnectInFlightGeneration == _reconnectGeneration;
   bool _reconnecting = false;
+
+  /// A seek made while reconnecting: where the next attempt reopens.
+  Duration? _reconnectSeekTarget;
   Timer? _reconnectRetry;
   Timer? _reconnectProvenTimer;
   final _reconnectingController = StreamController<bool>.broadcast();
@@ -2470,6 +2473,7 @@ class PlaybackManager implements AudioOwnable {
       _reconnectAttempts = 0;
       _diagnosticLogger?.call('Connection lost ($trigger), reconnecting');
     }
+    if (!_reconnecting) _reconnectSeekTarget = null;
     _setReconnecting(true);
     if (_reconnectInFlight || (_reconnectRetry?.isActive ?? false)) return;
     _scheduleReconnect(trigger);
@@ -2520,6 +2524,7 @@ class PlaybackManager implements AudioOwnable {
     _reconnectAttempts = attempt;
     _reconnectInFlightGeneration = generation;
     var failed = false;
+    final at = _reconnectSeekTarget;
     _diagnosticLogger?.call('Reconnecting after $trigger, attempt $attempt');
     // A failed attempt can emit a failed bringup state on its way out; the
     // budget, not one attempt, decides whether the viewer sees a failure.
@@ -2532,6 +2537,7 @@ class PlaybackManager implements AudioOwnable {
         replanReason: ReplanReason.trackChange,
         reason: 'connection-lost',
         allowStartupRecovery: false,
+        atPosition: at,
         autoPlay: !_viewerPaused,
         shouldProceed: () =>
             generation == _reconnectGeneration &&
@@ -2547,12 +2553,18 @@ class PlaybackManager implements AudioOwnable {
         _reconnectInFlightGeneration = null;
       }
     }
-    if (failed &&
-        generation == _reconnectGeneration &&
-        _reconnecting &&
-        intent == _viewerIntentGeneration) {
-      _scheduleReconnect('retry-after-failure');
+    if (generation != _reconnectGeneration ||
+        intent != _viewerIntentGeneration) {
+      return;
     }
+    if (failed) {
+      if (_reconnecting) _scheduleReconnect('retry-after-failure');
+      return;
+    }
+    if (_reconnecting) return;
+    final seek = _reconnectSeekTarget;
+    _reconnectSeekTarget = null;
+    if (seek != null && seek != at) await seekTo(seek);
   }
 
   /// The stream opened again. The reconnecting label goes, and the budget
@@ -2589,6 +2601,7 @@ class PlaybackManager implements AudioOwnable {
     _reconnectProvenTimer = null;
     _reconnectStartedAt = null;
     _reconnectAttempts = 0;
+    _reconnectSeekTarget = null;
     _setReconnecting(false);
   }
 
@@ -4668,6 +4681,13 @@ class PlaybackManager implements AudioOwnable {
     if (_seekReplanRunning) {
       state.setPosition(position);
       _seekReplanTarget = position;
+      return;
+    }
+    // The stream is being reopened after a lost connection; the next attempt
+    // opens it here instead.
+    if (_reconnecting) {
+      state.setPosition(position);
+      _reconnectSeekTarget = position;
       return;
     }
     final current = _currentResolution;
