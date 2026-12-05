@@ -152,6 +152,7 @@ SeerrDownloadingItem _$SeerrDownloadingItemFromJson(
   timeLeft: json['timeLeft'] as String?,
   seasonNumber: (_readEpisodeField(json, 'seasonNumber') as num?)?.toInt(),
   episodeNumber: (_readEpisodeField(json, 'episodeNumber') as num?)?.toInt(),
+  episodeTvdbId: (_readEpisodeField(json, 'tvdbId') as num?)?.toInt(),
 );
 
 Map<String, dynamic> _$SeerrDownloadingItemToJson(
@@ -164,6 +165,7 @@ Map<String, dynamic> _$SeerrDownloadingItemToJson(
   'timeLeft': instance.timeLeft,
   'seasonNumber': instance.seasonNumber,
   'episodeNumber': instance.episodeNumber,
+  'tvdbId': instance.episodeTvdbId,
 };
 
 SeerrExternalIds _$SeerrExternalIdsFromJson(Map<String, dynamic> json) =>

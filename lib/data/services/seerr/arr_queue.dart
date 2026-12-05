@@ -95,13 +95,18 @@ class ArrQueue {
   /// Only the items for one season, or one episode of it, for a page showing
   /// just that part of the series. An item that doesn't say which episode it
   /// is for could be any of them, so it goes.
-  ArrQueue forSeason(int season, {int? episode}) {
+  ArrQueue forSeason(int season, {int? episode, int? episodeTvdbId}) {
     if (isRadarr) return this;
     return _narrowed(
       {season},
-      (item) =>
-          item.seasonNumber == season &&
-          (episode == null || item.episodeNumber == episode),
+      (item) => seerrEpisodeMatches(
+        season: season,
+        episode: episode,
+        episodeTvdbId: episodeTvdbId,
+        seasonNumber: item.seasonNumber,
+        episodeNumber: item.episodeNumber,
+        tvdbId: item.episodeTvdbId,
+      ),
     );
   }
 
@@ -247,6 +252,7 @@ class ArrQueueItem {
   final String? downloadId;
   final int? seasonNumber;
   final int? episodeNumber;
+  final int? episodeTvdbId;
 
   const ArrQueueItem({
     this.id,
@@ -262,6 +268,7 @@ class ArrQueueItem {
     this.downloadId,
     this.seasonNumber,
     this.episodeNumber,
+    this.episodeTvdbId,
   });
 
   factory ArrQueueItem.fromJson(Map<String, dynamic> json) => ArrQueueItem(
@@ -281,6 +288,7 @@ class ArrQueueItem {
     downloadId: json['downloadId'] as String?,
     seasonNumber: (json['seasonNumber'] as num?)?.toInt(),
     episodeNumber: (json['episodeNumber'] as num?)?.toInt(),
+    episodeTvdbId: (json['episodeTvdbId'] as num?)?.toInt(),
   );
 
   /// The arr's own words for what is wrong, or null. The error first, since
@@ -317,4 +325,22 @@ class ArrStatusMessage {
             if (m is String) m,
         ],
       );
+}
+
+/// Whether a Sonarr entry is for [season], or [episode] of it. When both sides
+/// know the episode's TVDB id that decides it, since a library can number its
+/// episodes differently from Sonarr.
+bool seerrEpisodeMatches({
+  required int season,
+  required int? episode,
+  required int? episodeTvdbId,
+  required int? seasonNumber,
+  required int? episodeNumber,
+  required int? tvdbId,
+}) {
+  if (episode != null && episodeTvdbId != null && tvdbId != null) {
+    return tvdbId == episodeTvdbId;
+  }
+  return seasonNumber == season &&
+      (episode == null || episodeNumber == episode);
 }

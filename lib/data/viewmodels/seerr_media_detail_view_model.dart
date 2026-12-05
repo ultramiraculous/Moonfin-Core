@@ -44,19 +44,30 @@ class SeerrSeriesPart {
   final int season;
   final int? episode;
 
-  const SeerrSeriesPart(this.season, {this.episode});
+  /// The episode's TVDB id from the library, which Sonarr numbers by.
+  final int? episodeTvdbId;
 
-  bool includes(int? seasonNumber, int? episodeNumber) =>
-      seasonNumber == season && (episode == null || episodeNumber == episode);
+  const SeerrSeriesPart(this.season, {this.episode, this.episodeTvdbId});
+
+  bool includes(int? seasonNumber, int? episodeNumber, {int? tvdbId}) =>
+      seerrEpisodeMatches(
+        season: season,
+        episode: episode,
+        episodeTvdbId: episodeTvdbId,
+        seasonNumber: seasonNumber,
+        episodeNumber: episodeNumber,
+        tvdbId: tvdbId,
+      );
 
   @override
   bool operator ==(Object other) =>
       other is SeerrSeriesPart &&
       other.season == season &&
-      other.episode == episode;
+      other.episode == episode &&
+      other.episodeTvdbId == episodeTvdbId;
 
   @override
-  int get hashCode => Object.hash(season, episode);
+  int get hashCode => Object.hash(season, episode, episodeTvdbId);
 }
 
 /// One quality track (HD or 4K) of a title: its media status, the requests
@@ -109,7 +120,11 @@ class SeerrQualityStatus {
     final wholeQueue = is4k ? null : arrQueue;
     final queue = part == null
         ? wholeQueue
-        : wholeQueue?.forSeason(part.season, episode: part.episode);
+        : wholeQueue?.forSeason(
+            part.season,
+            episode: part.episode,
+            episodeTvdbId: part.episodeTvdbId,
+          );
     final items =
         is4k ? mediaInfo?.downloadStatus4k : mediaInfo?.downloadStatus;
     final titleStatus = (is4k ? mediaInfo?.status4k : mediaInfo?.status) ?? 0;
@@ -147,7 +162,11 @@ class SeerrQualityStatus {
             ? items
             : [
                 for (final item in items ?? const <SeerrDownloadingItem>[])
-                  if (part.includes(item.seasonNumber, item.episodeNumber))
+                  if (part.includes(
+                    item.seasonNumber,
+                    item.episodeNumber,
+                    tvdbId: item.episodeTvdbId,
+                  ))
                     item,
               ],
         arrQueue: queue,

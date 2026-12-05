@@ -148,7 +148,11 @@ SeerrSeriesPart? seerrSeriesPartOf(AggregatedItem item) {
   return switch (item.type) {
     'Season' => SeerrSeriesPart(index),
     'Episode' => switch (item.parentIndexNumber) {
-      final season? => SeerrSeriesPart(season, episode: index),
+      final season? => SeerrSeriesPart(
+        season,
+        episode: index,
+        episodeTvdbId: int.tryParse(item.providerIds['Tvdb'] ?? ''),
+      ),
       null => null,
     },
     _ => null,
