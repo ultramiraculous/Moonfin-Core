@@ -2020,7 +2020,7 @@ List<_NavButton> _navButtons(
       ),
     if (!kids && on(UserPreferences.showCalendarButton) && _calendarAvailable)
       icon(Icons.calendar_month_rounded, l10n.calendar),
-    if (libraries && on(UserPreferences.showLibrariesIndividually))
+    if (libraries && _librariesIndividually(context))
       for (final (glyph, label) in _navLibraries(
         l10n,
         items,
@@ -6404,4 +6404,12 @@ Widget _fallbackDetail(DetailScreenStyle style) {
       ),
     ],
   );
+}
+
+bool _librariesIndividually(BuildContext context) {
+  final key = UserPreferences.showLibrariesIndividually.key;
+  final saved = previewValue(context, UserPreferences.showLibrariesIndividually);
+  final trying = SettingsPreviewScope.maybeOf(context)?.isTrying(key) ?? false;
+  if (trying || !GetIt.instance.isRegistered<UserPreferences>()) return saved;
+  return GetIt.instance<UserPreferences>().shownLibrariesIndividually(saved);
 }
