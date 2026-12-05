@@ -88,6 +88,7 @@ import '../../widgets/adaptive/sf_symbol.dart';
 import '../../screensaver/screensaver_controller.dart';
 import '../../widgets/remote_play_to_session_dialog.dart';
 import '../../widgets/track_selector_dialog.dart';
+import '../../widgets/playback/delayed_reveal.dart';
 import '../../widgets/playback/player_loading_overlay.dart';
 import '../../widgets/playback/chapter_marker_track.dart';
 import '../../widgets/playback/skip_segment_overlay.dart';
@@ -185,6 +186,8 @@ class VideoPlayerScreen extends StatefulWidget {
 
 class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     with WidgetsBindingObserver, WindowListener, ImmersiveSystemUi, HingeAware {
+  static const _bufferingRevealDelay = Duration(milliseconds: 750);
+
   /// How long away counts as having moved on rather than stepped out.
   static const _staleSuspendExit = Duration(minutes: 30);
   static const _temporarySpeed = 2.0;
@@ -4940,15 +4943,19 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
           return const SizedBox.shrink();
         }
         return Positioned.fill(
-          child: _withDisplayMatchFps((fps) {
-            // While the TV switches to the video's rate, say so instead.
-            final shown = fps == null
-                ? label
-                : AppLocalizations.of(
-                    context,
-                  ).playerMatchingDisplayRate(frameRateLabel(fps));
-            return PlacedPlayerLoadingOverlay(label: shown);
-          }),
+          child: DelayedReveal(
+            key: ValueKey(_reconnecting),
+            delay: _reconnecting ? Duration.zero : _bufferingRevealDelay,
+            child: _withDisplayMatchFps((fps) {
+              // While the TV switches to the video's rate, say so instead.
+              final shown = fps == null
+                  ? label
+                  : AppLocalizations.of(
+                      context,
+                    ).playerMatchingDisplayRate(frameRateLabel(fps));
+              return PlacedPlayerLoadingOverlay(label: shown);
+            }),
+          ),
         );
       },
     );
