@@ -38,7 +38,8 @@ class ExpandableIconButton extends StatefulWidget {
   /// labels" preference.
   final bool forceExpanded;
 
-  /// Whether this button opens the page on screen. Only Tabline draws it.
+  /// Whether this button opens the page on screen. Tabline always marks it,
+  /// and the classic TV bar marks it while focus is elsewhere.
   final bool selected;
 
   /// Drawn after the label, like the Atlas panel chevron.
@@ -101,6 +102,8 @@ class _ExpandableIconButtonState extends State<ExpandableIconButton> {
     widget.onFocusChanged?.call(hasFocus);
   }
 
+  bool get _fixedSlot => navUsesFixedSlots(context, widget.forceExpanded);
+
   // Keep the focused item on screen inside a horizontally-scrolling navbar.
   // Runs after the frame so the expand animation's new width is measured first.
   // A no-op when there is no enclosing Scrollable.
@@ -115,10 +118,26 @@ class _ExpandableIconButtonState extends State<ExpandableIconButton> {
           !renderObject.hasSize) {
         return;
       }
+      const duration = Duration(milliseconds: 200);
+      if (_fixedSlot) {
+        // Scroll only when the button is off screen, and only as far as needed.
+        for (final policy in const [
+          ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ]) {
+          Scrollable.ensureVisible(
+            context,
+            alignmentPolicy: policy,
+            duration: duration,
+            curve: Curves.easeOut,
+          );
+        }
+        return;
+      }
       Scrollable.ensureVisible(
         context,
         alignment: 0.5,
-        duration: const Duration(milliseconds: 200),
+        duration: duration,
         curve: Curves.easeOut,
       );
     });
@@ -185,8 +204,13 @@ class _ExpandableIconButtonState extends State<ExpandableIconButton> {
     final focusVisible = InputModeTracker.showFocusVisuals(context, _isFocused);
     final hoverActive = _isHovered && !isTV;
     final leanbackFocused = focusVisible && !isMobile;
+    final fixedSlot = _fixedSlot;
     final isExpanded =
-        atlas || widget.forceExpanded || focusVisible || hoverActive;
+        atlas ||
+        widget.forceExpanded ||
+        ((focusVisible || hoverActive) && !fixedSlot);
+    final showCaption = fixedSlot && focusVisible;
+    final showPageMarker = isTV && !atlas && widget.selected && !focusVisible;
     final effectiveBorderRadius = !isMobile ? 36.0 : (btnSize / 2);
     final baseColor = widget.baseColor ?? AppColorScheme.onSurface.withValues(alpha: 0.6);
     final useBaseForFocus = widget.baseColor != null;
@@ -203,8 +227,15 @@ class _ExpandableIconButtonState extends State<ExpandableIconButton> {
       ? (useBaseForFocus ? baseColor : focusColor)
       : baseColor;
 
+    final iconWidget = UnreadBadge(
+      count: widget.badgeCount,
+      child:
+          widget.iconBuilder?.call(iconSize, fgColor) ??
+          Icon(widget.icon, size: iconSize, color: fgColor),
+    );
+
     final hoverEnabled = !isTV;
-    return MouseRegion(
+    final button = MouseRegion(
       cursor: hoverEnabled ? SystemMouseCursors.click : MouseCursor.defer,
       onEnter: hoverEnabled ? (_) => setState(() => _isHovered = true) : null,
       onExit: hoverEnabled ? (_) => setState(() => _isHovered = false) : null,
@@ -231,7 +262,8 @@ class _ExpandableIconButtonState extends State<ExpandableIconButton> {
                 )
               : GlassPressScale(
             child: AnimatedContainer(
-              duration: _kExpandDuration,
+              // Swap highlights instantly so only one is ever drawn.
+              duration: fixedSlot ? Duration.zero : _kExpandDuration,
               curve: Curves.easeOut,
               // A growing label can push a button at the end of a crowded
               // navbar off screen, so it scrolls into view again once grown.
@@ -269,12 +301,10 @@ class _ExpandableIconButtonState extends State<ExpandableIconButton> {
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  UnreadBadge(
-                    count: widget.badgeCount,
-                    child:
-                        widget.iconBuilder?.call(iconSize, fgColor) ??
-                        Icon(widget.icon, size: iconSize, color: fgColor),
-                  ),
+                  if (showPageMarker)
+                    _PageMarker(child: iconWidget)
+                  else
+                    iconWidget,
                   if (isExpanded) ...[
                     const SizedBox(width: _kSpacing),
                     Flexible(
@@ -298,6 +328,138 @@ class _ExpandableIconButtonState extends State<ExpandableIconButton> {
                     ],
                   ],
                 ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (!fixedSlot) return button;
+    return NavFocusCaption(
+      label: widget.label,
+      visible: showCaption,
+      child: button,
+    );
+  }
+}
+
+/// On Apple TV the classic bar keeps every button icon-sized, so focus
+/// moving never changes its width. The focused label shows as a caption.
+bool navUsesFixedSlots(BuildContext context, bool forceExpanded) =>
+    PlatformDetection.isAppleTV &&
+    !forceExpanded &&
+    NavButtonStyle.of(context) == TopNavbarStyle.classic;
+
+/// Shows [label] in a caption under [child] while [visible].
+class NavFocusCaption extends StatefulWidget {
+  const NavFocusCaption({
+    super.key,
+    required this.label,
+    required this.visible,
+    required this.child,
+  });
+
+  final String label;
+  final bool visible;
+  final Widget child;
+
+  @override
+  State<NavFocusCaption> createState() => _NavFocusCaptionState();
+}
+
+class _NavFocusCaptionState extends State<NavFocusCaption> {
+  final _link = LayerLink();
+  final _controller = OverlayPortalController();
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.show();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CompositedTransformTarget(
+      link: _link,
+      child: OverlayPortal(
+        controller: _controller,
+        overlayChildBuilder: (_) => widget.visible
+            ? _FocusCaption(link: _link, label: widget.label)
+            : const SizedBox.shrink(),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// A short accent bar under [child] for the page on screen.
+class _PageMarker extends StatelessWidget {
+  const _PageMarker({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.center,
+      children: [
+        child,
+        Positioned(
+          bottom: -7,
+          child: Container(
+            key: const ValueKey('nav_page_marker'),
+            width: 16,
+            height: 3,
+            decoration: BoxDecoration(
+              color: AppColorScheme.accent,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The focused button's label, drawn under the bar so the bar keeps its size.
+class _FocusCaption extends StatelessWidget {
+  const _FocusCaption({required this.link, required this.label});
+
+  final LayerLink link;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: 0,
+      top: 0,
+      child: CompositedTransformFollower(
+        link: link,
+        targetAnchor: Alignment.bottomCenter,
+        followerAnchor: Alignment.topCenter,
+        offset: const Offset(0, 12),
+        child: IgnorePointer(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: const Duration(milliseconds: 120),
+            builder: (context, t, child) => Opacity(opacity: t, child: child),
+            child: Container(
+              key: const ValueKey('nav_focus_caption'),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppColorScheme.onSurface,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                label,
+                maxLines: 1,
+                style: const TextStyle(
+                  color: AppColors.black,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),
