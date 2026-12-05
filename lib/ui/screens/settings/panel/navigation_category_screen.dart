@@ -253,12 +253,20 @@ class _NavigationCategoryScreenState extends State<_NavigationCategoryScreen> {
                   // applies to the top bar and the sidebar.
                   if (!NavigationLayout.usesBottomNavbar &&
                       prefs.get(UserPreferences.showLibrariesInToolbar))
-                    SwitchPreferenceTile(
-                      preference: UserPreferences.showLibrariesIndividually,
-                      title: l10n.showLibrariesIndividually,
-                      subtitle: l10n.showLibrariesIndividuallySubtitle,
-                      icon: Icons.video_library,
-                      onChanged: _pushPersonalizationSync,
+                    ListenableBuilder(
+                      listenable: prefs,
+                      builder: (context, _) => SwitchPreferenceTile(
+                        preference: UserPreferences.showLibrariesIndividually,
+                        title: l10n.showLibrariesIndividually,
+                        subtitle: l10n.showLibrariesIndividuallySubtitle,
+                        icon: Icons.video_library,
+                        shownValueOf: prefs.shownLibrariesIndividually,
+                        onChangedValue: (_) => prefs.set(
+                          UserPreferences.showLibrariesIndividuallyPicked,
+                          true,
+                        ),
+                        onChanged: _pushPersonalizationSync,
+                      ),
                     ),
                   if (prefs.get(UserPreferences.syncPlayEnabled))
                     SwitchPreferenceTile(

@@ -347,6 +347,9 @@ class SwitchPreferenceTile extends StatefulWidget {
   final VoidCallback? onChanged;
   final ValueChanged<bool>? onChangedValue;
 
+  /// Maps the saved value to the one the switch shows.
+  final bool Function(bool saved)? shownValueOf;
+
   final bool inverted;
   final bool enabled;
   final FocusNode? focusNode;
@@ -360,6 +363,7 @@ class SwitchPreferenceTile extends StatefulWidget {
     this.iconBuilder,
     this.onChanged,
     this.onChangedValue,
+    this.shownValueOf,
     this.inverted = false,
     this.enabled = true,
     this.focusNode,
@@ -434,7 +438,9 @@ class _SwitchPreferenceTileState extends State<SwitchPreferenceTile> {
 
         return ValueListenableBuilder<bool>(
           valueListenable: _binding,
-          builder: (context, value, _) => SwitchListTile.adaptive(
+          builder: (context, saved, _) {
+            final value = widget.shownValueOf?.call(saved) ?? saved;
+            return SwitchListTile.adaptive(
             focusNode: widget.focusNode,
             secondary: secondary,
             title: Text(widget.title, style: _kSettingsTitleTextStyle),
@@ -451,7 +457,8 @@ class _SwitchPreferenceTileState extends State<SwitchPreferenceTile> {
                     widget.onChangedValue?.call(targetValue);
                   }
                 : null,
-          ),
+            );
+          },
         );
       },
     );

@@ -1469,8 +1469,7 @@ class _LeftSidebarState extends State<LeftSidebar> with RouteAware {
     final navLibraries = _navLibraries;
     final showLibraries =
         !kidsMode && _prefs.get(UserPreferences.showLibrariesInToolbar);
-    final showLibrariesIndividually =
-        _prefs.get(UserPreferences.showLibrariesIndividually);
+    final showLibrariesIndividually = _prefs.librariesShownIndividually;
     final showSyncPlay =
         !kidsMode &&
         _prefs.get(UserPreferences.syncPlayEnabled) &&

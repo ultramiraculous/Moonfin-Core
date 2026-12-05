@@ -867,6 +867,8 @@ class UserPreferences extends ChangeNotifier {
     'pref_show_downloads_button',
     'pref_show_libraries_in_toolbar',
     'pref_show_libraries_individually',
+    'pref_show_libraries_individually_picked',
+    'pref_show_libraries_individually_admin_default',
     'pref_navbar_always_expanded',
     'pref_shuffle_content_type',
     'pref_merge_continue_watching_next_up',
@@ -2575,6 +2577,34 @@ class UserPreferences extends ChangeNotifier {
     key: 'pref_show_libraries_individually',
     defaultValue: false,
   );
+
+  /// Set once the viewer flips [showLibrariesIndividually] on this device.
+  /// Not synced.
+  static final showLibrariesIndividuallyPicked = Preference(
+    key: 'pref_show_libraries_individually_picked',
+    defaultValue: false,
+  );
+
+  /// Whether Moonbase has an admin default for [showLibrariesIndividually].
+  /// Not synced.
+  static final showLibrariesIndividuallyHasAdminDefault = Preference(
+    key: 'pref_show_libraries_individually_admin_default',
+    defaultValue: false,
+  );
+
+  /// Whether the nav shows each library as its own button.
+  bool get librariesShownIndividually =>
+      shownLibrariesIndividually(get(showLibrariesIndividually));
+
+  /// Apple TV shows libraries individually unless the off value was picked on
+  /// this device or is a Moonbase admin default.
+  bool shownLibrariesIndividually(bool stored) {
+    if (stored || !PlatformDetection.isAppleTV) return stored;
+    return get(showLibrariesIndividuallyPicked) ||
+        get(showLibrariesIndividuallyHasAdminDefault)
+        ? stored
+        : true;
+  }
 
   static final navbarAlwaysExpanded = Preference(
     key: 'pref_navbar_always_expanded',
