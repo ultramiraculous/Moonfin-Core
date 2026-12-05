@@ -407,6 +407,7 @@ final List<SyncedField> syncedFields = <SyncedField>[
   SyncedField('musicPlaybackTimeDisplay', UserPreferences.musicPlaybackTimeDisplay, SyncCodec.enumName, enumValues: prefs.PlaybackTimeDisplay.values),
   SyncedField('playerZoomMode', UserPreferences.playerZoomMode, SyncCodec.enumName, enumValues: prefs.ZoomMode.values),
   SyncedField('playlistPosterSize', UserPreferences.playlistPosterSize, SyncCodec.enumName, enumValues: prefs.PosterSize.gridValues),
+  SyncedField('playlistsGroupByType', UserPreferences.playlistsGroupByType, SyncCodec.boolean),
   SyncedField('playlistsRowShowEpisodes', UserPreferences.playlistsRowShowEpisodes, SyncCodec.boolean),
   SyncedField('playlistsGroupByType', UserPreferences.playlistsGroupByType, SyncCodec.boolean),
   SyncedField('playlistsRowSortBy', UserPreferences.playlistsRowSortBy, SyncCodec.enumName, enumValues: prefs.LibrarySortBy.values),
