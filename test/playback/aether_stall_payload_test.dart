@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jellyfin_preference/jellyfin_preference.dart';
 import 'package:moonfin/playback/aether_backend.dart';
@@ -139,7 +141,7 @@ void main() {
           .setMockMethodCallHandler(_events, null);
     });
 
-    test('it clears a latched buffering flag and reports the kind', () async {
+    test('a stall error clears a latched buffering flag', () async {
       final buffering = <bool>[];
       backend.bufferingStream.listen(buffering.add);
       final errors = <Map<String, dynamic>>[];
@@ -158,17 +160,60 @@ void main() {
 
       await _send(<String, dynamic>{
         'event': 'playerError',
-        'kind': 'playback_stalled',
+        'kind': 'network',
         'recoverable': false,
       });
       await pumpEventQueue();
 
       expect(buffering.last, isFalse);
-      expect(errors.single['kind'], 'playback_stalled');
+      expect(errors.single['kind'], 'network');
       expect(errors.single['recoverable'], isFalse);
       // No message, so the manager falls back to its own wording rather than
       // putting engine detail in front of the user.
       expect(errors.single.containsKey('message'), isFalse);
+    });
+
+    test('the watchdog reports a 30 s stall as a lost connection', () {
+      fakeAsync((async) {
+        final binding = TestWidgetsFlutterBinding.instance;
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        final errors = <Map<String, dynamic>>[];
+        backend.errorStream.listen(errors.add);
+
+        unawaited(backend.play('https://example.test/stream.mkv'));
+        async.flushMicrotasks();
+        unawaited(
+          _send(<String, dynamic>{
+            'event': 'state',
+            'positionMs': 386400,
+            'durationMs': 2463273,
+            'isPlaying': true,
+            'isBuffering': false,
+          }),
+        );
+        unawaited(
+          _send(<String, dynamic>{
+            'event': 'state',
+            'positionMs': 386400,
+            'durationMs': 2463273,
+            'isPlaying': false,
+            'isBuffering': true,
+          }),
+        );
+        async.flushMicrotasks();
+
+        async.elapse(const Duration(seconds: 20));
+        expect(errors, isEmpty);
+
+        async.elapse(const Duration(seconds: 14));
+        expect(errors.single['kind'], 'network');
+        expect(errors.single['recoverable'], isFalse);
+
+        async.elapse(const Duration(minutes: 1));
+        expect(errors, hasLength(1));
+        backend.stop();
+        async.flushMicrotasks();
+      });
     });
 
     test('stop clears buffering the session never took back down', () async {
@@ -208,7 +253,7 @@ void main() {
 
       backend.emit(<String, dynamic>{
         'event': 'playerError',
-        'kind': 'playback_stalled',
+        'kind': 'network',
         'recoverable': false,
       });
       await pumpEventQueue();

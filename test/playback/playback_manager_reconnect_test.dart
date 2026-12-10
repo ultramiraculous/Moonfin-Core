@@ -946,6 +946,45 @@ void main() {
       });
     });
 
+    test('a stall the player gives up on reconnects instead of failing', () {
+      final resolver = _Resolver();
+      _withPlayback(resolver, (async, manager, backend, service) {
+        backend.errors.add({
+          'event': 'playerError',
+          'kind': 'network',
+          'recoverable': false,
+        });
+        async.flushMicrotasks();
+        expect(manager.isReconnecting, isTrue);
+        expect(manager.bringupState.phase, isNot(PlaybackBringupPhase.failed));
+
+        async.elapse(const Duration(seconds: 1));
+
+        expect(resolver.requests.single.position, const Duration(minutes: 20));
+        expect(manager.isReconnecting, isFalse);
+        expect(manager.bringupState.phase, PlaybackBringupPhase.ready);
+      });
+    });
+
+    test('a stalled live channel still fails', () {
+      final resolver = _Resolver();
+      _withPlayback(item: _channel, resolver, (
+        async,
+        manager,
+        backend,
+        service,
+      ) {
+        backend.errors.add({
+          'event': 'playerError',
+          'kind': 'network',
+          'recoverable': false,
+        });
+        async.flushMicrotasks();
+        expect(manager.isReconnecting, isFalse);
+        expect(manager.bringupState.phase, PlaybackBringupPhase.failed);
+      });
+    });
+
     test('leaves a live channel to its own recovery', () {
       final resolver = _Resolver();
       _withPlayback(item: _channel, resolver, (
