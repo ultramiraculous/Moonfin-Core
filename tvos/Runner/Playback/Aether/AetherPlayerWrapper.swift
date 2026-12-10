@@ -81,6 +81,40 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         return _sharedEngine
     }
 
+    /// Stops the engine as the player closes. On tvOS the panel keeps its
+    /// mode for a few seconds in case another video starts right away.
+    private static func stopForClose(_ engine: AetherEngine) {
+        #if os(tvOS)
+            engine.stop(resetDisplayCriteria: false, finalTeardown: true)
+            scheduleDisplayReset()
+        #else
+            engine.stop(resetDisplayCriteria: true)
+        #endif
+    }
+
+    #if os(tvOS)
+        private static let displayResetDelayNanoseconds: UInt64 = 5_000_000_000
+        private static var displayResetTask: Task<Void, Never>?
+
+        /// Return the panel to its default mode once the engine has sat idle
+        /// for the delay. A load cancels it.
+        private static func scheduleDisplayReset() {
+            displayResetTask?.cancel()
+            displayResetTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: displayResetDelayNanoseconds)
+                guard !Task.isCancelled else { return }
+                displayResetTask = nil
+                guard let engine = _sharedEngine, case .idle = engine.state else { return }
+                engine.stop(resetDisplayCriteria: true)
+            }
+        }
+
+        private static func cancelDisplayReset() {
+            displayResetTask?.cancel()
+            displayResetTask = nil
+        }
+    #endif
+
     #if os(iOS)
         /// iOS runs two wrappers over the one engine: the Flutter player's and
         /// the native player's. The one that last started a load owns it, and
@@ -1181,6 +1215,9 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             state = .error
             return
         }
+        #if os(tvOS)
+            Self.cancelDisplayReset()
+        #endif
         #if os(iOS)
             if Self.engineOwner !== self {
                 Self.engineOwner?.endNativePrimaryBridge(restoreNative: false)
@@ -1469,8 +1506,9 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         resetAssState()
     }
 
-    /// Full teardown on dismiss: resets display criteria, releases the view
-    /// binding and the audio session. The engine itself stays alive.
+    /// Full teardown on dismiss: resets display criteria (after a delay on
+    /// tvOS), releases the view binding and the audio session. The engine
+    /// itself stays alive.
     func shutdown() {
         loadGeneration &+= 1
         resetSecondarySubtitle()
@@ -1481,10 +1519,10 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             isShutDown = true
             if Self.engineOwner === self { Self.engineOwner = nil }
             if owned {
-                engine.stop(resetDisplayCriteria: true)
+                Self.stopForClose(engine)
             }
         #else
-            engine.stop(resetDisplayCriteria: true)
+            Self.stopForClose(engine)
         #endif
         cancellables.removeAll()
         externalPlaybackSubscription = nil
