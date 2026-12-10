@@ -1534,7 +1534,12 @@ class SessionRepository {
       return;
     }
 
-    final startIndex = message.startIndex.clamp(0, items.length - 1).toInt();
+    final requestedStart = message.startIndex.clamp(0, loaded.length - 1);
+    final startIndex = loaded
+        .take(requestedStart)
+        .whereType<AggregatedItem>()
+        .length
+        .clamp(0, items.length - 1);
     final manager = GetIt.instance<PlaybackManager>();
 
     switch (command) {

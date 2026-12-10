@@ -791,7 +791,13 @@ class SyncPlayManager extends ChangeNotifier {
       return;
     }
 
+    final known = <String, AggregatedItem>{
+      for (final item in _playbackManager.queueService.items)
+        if (item is AggregatedItem && item.serverId == serverId) item.id: item,
+    };
     final loaded = await Future.wait(update.playlist.map((entry) async {
+      final reused = known[entry.itemId];
+      if (reused != null) return reused;
       try {
         final raw = await client.itemsApi.getItem(entry.itemId);
         return AggregatedItem(
@@ -805,19 +811,17 @@ class SyncPlayManager extends ChangeNotifier {
     }));
     if (!_state.enabled) return;
     if (_state.currentPlaylistItemId != targetPlaylistItemId) return;
+    final playingIndex = update.playingItemIndex.clamp(0, loaded.length - 1);
     final items = loaded.whereType<AggregatedItem>().toList(growable: false);
-    if (items.isEmpty) {
+    if (loaded[playingIndex] == null) {
+      _logger.w("SyncPlay could not load the group's current item");
       if (identical(_pendingFinishedAdvance, pendingFinishedAdvance)) {
         _pendingFinishedAdvance = null;
       }
       return;
     }
-
-    final startIndex = update.playingItemIndex < 0
-        ? 0
-        : (update.playingItemIndex >= items.length
-            ? items.length - 1
-            : update.playingItemIndex);
+    final startIndex =
+        loaded.take(playingIndex).whereType<AggregatedItem>().length;
 
     _applyingRemoteCommand = true;
     try {
@@ -1434,10 +1438,27 @@ class SyncPlayManager extends ChangeNotifier {
     if (!_state.enabled || !syncPlayEnabled) return;
     if (_applyingRemoteCommand) return;
     _queueSyncDebounceTimer?.cancel();
-    _queueSyncDebounceTimer = Timer(
-      const Duration(milliseconds: 400),
-      () => unawaited(syncCurrentPlaybackQueueToGroup()),
-    );
+    _queueSyncDebounceTimer = Timer(const Duration(milliseconds: 400), () {
+      if (_localQueueOnlyAddsPrefetchedItems()) return;
+      unawaited(syncCurrentPlaybackQueueToGroup());
+    });
+  }
+
+  /// Whether the local queue is the group's queue plus episodes the player
+  /// prefetched for the next season, which stay local.
+  bool _localQueueOnlyAddsPrefetchedItems() {
+    final pm = _playbackManager;
+    final local = pm.queueService.items;
+    final group = _state.queue;
+    if (group.isEmpty || local.length <= group.length) return false;
+    if (pm.queueService.currentIndex != _state.currentItemIndex) return false;
+    for (var i = 0; i < local.length; i++) {
+      final matches = i < group.length
+          ? _itemId(local[i]) == group[i].itemId
+          : pm.isPrefetchedNextSeasonItem(local[i]);
+      if (!matches) return false;
+    }
+    return true;
   }
 
   void _onBuffering(bool buffering) {
