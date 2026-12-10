@@ -757,7 +757,7 @@ class SyncPlayManager extends ChangeNotifier {
     Timer(const Duration(milliseconds: 750), () {
       if (!_state.enabled) return;
       if (_state.currentPlaylistItemId != targetPlaylistItemId) return;
-      if (startMs > 0) _seekPlayer(startMs);
+      if (_needsSeek(startMs)) _seekPlayer(startMs);
       if (!shouldAutoPlay && _playbackManager.state.isPlaying) {
         _applyLocalPause();
       }
@@ -941,6 +941,7 @@ class SyncPlayManager extends ChangeNotifier {
 
   void _handlePause(SyncPlayCommand command) {
     _stopReadyHandshake();
+    _cancelScheduledAction();
     final positionMs =
         _clampedPositionMs(SyncPlayUtils.ticksToMs(command.positionTicks));
     _performPause(positionMs);
@@ -949,7 +950,8 @@ class SyncPlayManager extends ChangeNotifier {
   }
 
   void _handleSeek(SyncPlayCommand command) {
-    final serverNow = _timeSync?.getServerTimeNow() ?? 0;
+    _cancelScheduledAction();
+    final serverNow = _timeSync?.getServerTimeNow() ?? command.whenUtcMs;
     final lateness = serverNow - command.whenUtcMs;
     final raw = SyncPlayUtils.ticksToMs(command.positionTicks);
     int adjusted = raw;
@@ -1178,6 +1180,11 @@ class SyncPlayManager extends ChangeNotifier {
   void _scheduleAction(int delayMs, void Function() action) {
     _scheduledTimer?.cancel();
     _scheduledTimer = Timer(Duration(milliseconds: delayMs < 0 ? 0 : delayMs), action);
+  }
+
+  void _cancelScheduledAction() {
+    _scheduledTimer?.cancel();
+    _scheduledTimer = null;
   }
 
   void _scheduleDriftCorrection() {
