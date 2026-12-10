@@ -19,6 +19,7 @@ import 'package:moonfin/auth/repositories/user_repository.dart';
 import 'package:moonfin/auth/store/authentication_preferences.dart';
 import 'package:moonfin/auth/store/authentication_store.dart';
 import 'package:moonfin/auth/store/credential_store.dart';
+import 'package:moonfin/data/models/aggregated_item.dart';
 import 'package:moonfin/data/services/download_notification_service.dart';
 import 'package:moonfin/data/services/media_server_client_factory.dart';
 import 'package:moonfin/data/services/plugin_sync_service.dart';
@@ -86,6 +87,31 @@ class _SlowEpisodeClientFactory extends Fake
 
 class _EpisodeClientFactory extends Fake implements MediaServerClientFactory {
   final client = _EpisodeClient();
+  @override
+  MediaServerClient? getClientIfExists(String serverId) => client;
+}
+
+/// Fails to serve the item named `missing`.
+class _MissingEpisodeItemsApi extends _EpisodeItemsApi {
+  @override
+  Future<Map<String, dynamic>> getItem(
+    String itemId, {
+    String? mediaSourceId,
+    String? fields,
+  }) async {
+    if (itemId == 'missing') throw Exception('not found');
+    return super.getItem(itemId, mediaSourceId: mediaSourceId, fields: fields);
+  }
+}
+
+class _MissingEpisodeClient extends Fake implements MediaServerClient {
+  @override
+  final ItemsApi itemsApi = _MissingEpisodeItemsApi();
+}
+
+class _MissingEpisodeClientFactory extends Fake
+    implements MediaServerClientFactory {
+  final client = _MissingEpisodeClient();
   @override
   MediaServerClient? getClientIfExists(String serverId) => client;
 }
@@ -169,6 +195,7 @@ class _FakeNotifications extends Fake implements DownloadNotificationService {
 class _RecordingManager extends Fake implements PlaybackManager {
   final List<String> calls = [];
   final List<Duration> seeks = [];
+  final List<String> startedItems = [];
 
   double trackedVolume = 100;
   bool trackedMuted = false;
@@ -233,6 +260,7 @@ class _RecordingManager extends Fake implements PlaybackManager {
   }) async {
     calls.add('play');
     seeks.add(startPosition);
+    startedItems.add((items[startIndex] as AggregatedItem).id);
   }
 
   @override
@@ -1011,6 +1039,24 @@ void main() {
       expect(manager.seeks, [Duration.zero, const Duration(minutes: 10)]);
       expect(router.state.uri.path, Destinations.home);
       expect(router.routerDelegate.currentConfiguration.matches.length, 1);
+      await tester.pumpWidget(const SizedBox());
+      receiver.dispose();
+      router.dispose();
+    });
+
+    testWidgets('starts the chosen item when an earlier one fails to load', (
+      tester,
+    ) async {
+      final router = await mountRouter(tester);
+      final receiver = receiverFor(
+        router,
+        clients: _MissingEpisodeClientFactory(),
+      )..setActiveSessionForTest('server', 'user');
+      await receiver.handleRemoteCommandForTest(
+        PlayMessage(itemIds: const ['missing', 'ep2', 'ep3'], startIndex: 1),
+      );
+      await tester.pumpAndSettle();
+      expect(manager.startedItems, ['ep2']);
       await tester.pumpWidget(const SizedBox());
       receiver.dispose();
       router.dispose();

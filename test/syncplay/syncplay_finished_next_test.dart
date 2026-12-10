@@ -471,7 +471,7 @@ void main() {
     () async {
       final bGate = Completer<void>();
       itemsApi.onGetItem = (itemId) async {
-        if (itemId == 'ep2') await bGate.future;
+        if (itemId == 'ep4') await bGate.future;
       };
 
       await playbackManager.nextInQueueAsFinished();
@@ -487,7 +487,7 @@ void main() {
               lastUpdate: '2026-01-01T00:00:01.000Z',
               playlist: [
                 SyncPlayQueueItem(itemId: 'ep1', playlistItemId: 'pl1'),
-                SyncPlayQueueItem(itemId: 'ep2', playlistItemId: 'pl2'),
+                SyncPlayQueueItem(itemId: 'ep4', playlistItemId: 'pl2'),
               ],
               playingItemIndex: 1,
               startPositionTicks: 0,

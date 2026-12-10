@@ -161,6 +161,7 @@ class PlaybackManager implements AudioOwnable {
     int completedIndex,
   )?
   _nextSeasonItemsProvider;
+  final Set<Object?> _nextSeasonPrefetched = Set.identity();
   PlayerBackend Function(
     StreamResolutionResult resolution,
     PlayerBackend currentBackend,
@@ -1397,6 +1398,11 @@ class PlaybackManager implements AudioOwnable {
   ) {
     _nextSeasonItemsProvider = provider;
   }
+
+  /// Whether [item] was appended to the queue by the next-season prefetch
+  /// rather than by the viewer.
+  bool isPrefetchedNextSeasonItem(dynamic item) =>
+      _nextSeasonPrefetched.contains(item);
 
   Future<void> configureResolverForItem(dynamic item) async {
     if (_resolverConfigurator == null) return;
@@ -3070,6 +3076,7 @@ class PlaybackManager implements AudioOwnable {
         if (queueService.currentItem == currentItem &&
             queueService.currentIndex == currentIndex &&
             queueService.items.length == queueSnapshot.length) {
+          _nextSeasonPrefetched.addAll(nextSeasonItems);
           queueService.addItems(nextSeasonItems);
         }
       }
@@ -3177,6 +3184,7 @@ class PlaybackManager implements AudioOwnable {
       final adjusted = adjuster(currentItem, startPosition);
       startPosition = adjusted < Duration.zero ? Duration.zero : adjusted;
     }
+    _nextSeasonPrefetched.clear();
     queueService.setQueue(items, startIndex: startIndex);
 
     final forceExternal = _forceExternalPlayerOnce;
