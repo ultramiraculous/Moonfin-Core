@@ -110,6 +110,7 @@ class SyncPlayManager extends ChangeNotifier {
 
   String? _activeServerId;
   MediaServerClient? _currentClientRef;
+  int? _lastClockOffsetMs;
   String? _lastCommandKey;
   int _lastSyncPositionMs = 0;
   int _lastSyncTimeMs = 0;
@@ -285,6 +286,23 @@ class SyncPlayManager extends ChangeNotifier {
     if (_activeServerId == newId) return;
     _activeServerId = newId;
     _currentClientRef = client;
+    _forgetServer();
+  }
+
+  /// Leaves the group while the outgoing session's token still works, then
+  /// forgets that server. Called before a sign-out or account switch.
+  Future<void> leaveForSessionChange() async {
+    final api = _state.enabled ? _api : null;
+    _activeServerId = null;
+    _currentClientRef = null;
+    _forgetServer();
+    if (api == null) return;
+    try {
+      await api.leaveGroup().timeout(const Duration(seconds: 5));
+    } catch (_) {}
+  }
+
+  void _forgetServer() {
     _usersByName.clear();
     _usersLoaded = false;
     _usersLoading = false;
@@ -293,6 +311,7 @@ class SyncPlayManager extends ChangeNotifier {
     if (_state.enabled) {
       _resetState();
     }
+    _lastClockOffsetMs = null;
   }
 
   void _setLoading(bool value) {
@@ -408,6 +427,7 @@ class SyncPlayManager extends ChangeNotifier {
 
   void _resetState() {
     _state = SyncPlayState();
+    _ignoreWaitEnabled = false;
     _stopTimeSync();
     _stopPingLoop();
     _stopPlaybackObservers();
@@ -433,13 +453,15 @@ class SyncPlayManager extends ChangeNotifier {
     final api = _api;
     if (api == null) return;
     _stopTimeSync();
-    final tsm = TimeSyncManager(api);
+    final tsm = TimeSyncManager(api, initialOffsetMs: _lastClockOffsetMs ?? 0);
     _timeSync = tsm;
     tsm.startSync();
   }
 
   void _stopTimeSync() {
-    _timeSync?.stopSync();
+    final tsm = _timeSync;
+    if (tsm != null && tsm.hasMeasurement) _lastClockOffsetMs = tsm.timeOffset;
+    tsm?.stopSync();
     _timeSync = null;
   }
 
@@ -472,6 +494,7 @@ class SyncPlayManager extends ChangeNotifier {
     _startTimeSync();
     _startPingLoop();
     _attachPlaybackObservers();
+    _scheduleDriftCorrection();
     // On web the tab is hidden whenever the user looks at another window,
     // including the device that is starting the video. Anything the group
     // did meanwhile that no command reaches us for is picked up here.

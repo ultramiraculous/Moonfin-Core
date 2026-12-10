@@ -1,0 +1,142 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:jellyfin_preference/jellyfin_preference.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:moonfin/preference/user_preferences.dart';
+import 'package:moonfin/syncplay/syncplay_manager.dart';
+import 'package:playback_core/playback_core.dart';
+import 'package:server_core/server_core.dart';
+
+const _serverAheadMs = 5000;
+
+class _FakeSyncPlayApi extends Fake implements SyncPlayApi {
+  final List<String> calls = [];
+
+  /// Holds clock requests open, as an unreachable server would.
+  Completer<void>? clockGate;
+
+  @override
+  Future<UtcTimeResponse> getUtcTime() async {
+    calls.add('time');
+    await clockGate?.future;
+    final serverNow =
+        DateTime.now().toUtc().millisecondsSinceEpoch + _serverAheadMs;
+    return UtcTimeResponse(
+      requestReceptionTimeMs: serverNow,
+      responseTransmissionTimeMs: serverNow,
+    );
+  }
+
+  @override
+  Future<void> joinGroup(String groupId) async => calls.add('join');
+
+  @override
+  Future<void> leaveGroup() async => calls.add('leave');
+
+  @override
+  Future<void> sendPing(int ping) async {}
+
+  @override
+  Future<void> setIgnoreWait(bool ignore) async {}
+
+  @override
+  Future<SyncPlayGroupInfo> getGroup(String groupId) =>
+      Completer<SyncPlayGroupInfo>().future;
+}
+
+class _MockMediaServerClient extends Mock implements MediaServerClient {}
+
+class _FakeUserPreferences extends Fake implements UserPreferences {
+  @override
+  T get<T>(Preference<T> preference) {
+    if (identical(preference, UserPreferences.syncPlayEnabled)) {
+      return true as T;
+    }
+    return preference.defaultValue;
+  }
+}
+
+void main() {
+  late PlaybackManager playbackManager;
+  late _FakeSyncPlayApi api;
+  late SyncPlayManager manager;
+  late MediaServerClient client;
+
+  setUp(() {
+    playbackManager = PlaybackManager();
+    api = _FakeSyncPlayApi();
+    client = _MockMediaServerClient();
+    when(() => client.baseUrl).thenReturn('http://jf');
+    when(() => client.serverType).thenReturn(ServerType.jellyfin);
+    when(() => client.syncPlayApi).thenReturn(api);
+    manager = SyncPlayManager(playbackManager, _FakeUserPreferences());
+    manager.setActiveClient(client);
+  });
+
+  Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+  Future<void> join() async {
+    await manager.joinGroup('g1');
+    await settle();
+  }
+
+  test('a session change leaves the group and drops its state', () async {
+    await join();
+    await manager.requestSetIgnoreWait(true);
+    expect(manager.state.enabled, isTrue);
+    expect(playbackManager.hasTransportInterceptor, isTrue);
+
+    await manager.leaveForSessionChange();
+
+    expect(api.calls.last, 'leave');
+    expect(manager.state.enabled, isFalse);
+    expect(manager.ignoreWaitEnabled, isFalse);
+    expect(manager.timeSyncManager, isNull);
+    expect(playbackManager.hasTransportInterceptor, isFalse);
+  });
+
+  test('a session change outside a group sends nothing', () async {
+    await manager.leaveForSessionChange();
+    expect(api.calls, isEmpty);
+  });
+
+  test('the clock offset carries over a trip to the background', () async {
+    await join();
+    final measured = manager.timeSyncManager!.timeOffset;
+    expect(measured, closeTo(_serverAheadMs, 100));
+
+    manager.appDidEnterBackground();
+    api.clockGate = Completer<void>();
+    manager.appDidBecomeActive();
+
+    expect(manager.timeSyncManager!.timeOffset, measured);
+    api.clockGate!.complete();
+  });
+
+  test('the clock offset carries over to the next group', () async {
+    await join();
+    final measured = manager.timeSyncManager!.timeOffset;
+    await manager.leaveGroup();
+
+    api.clockGate = Completer<void>();
+    unawaited(manager.joinGroup('g2'));
+    await settle();
+
+    expect(manager.timeSyncManager!.timeOffset, measured);
+    api.clockGate!.complete();
+  });
+
+  test('a session change forgets the clock offset', () async {
+    await join();
+    await manager.leaveForSessionChange();
+    manager.setActiveClient(client);
+
+    api.clockGate = Completer<void>();
+    unawaited(manager.joinGroup('g2'));
+    await settle();
+
+    expect(manager.timeSyncManager!.timeOffset, 0);
+    api.clockGate!.complete();
+  });
+}
