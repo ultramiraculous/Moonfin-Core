@@ -82,11 +82,12 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         return _sharedEngine
     }
 
-    #if os(iOS) || os(macOS)
-        /// The iPhone and the Mac run two wrappers over the one engine: the
-        /// Flutter player's and the native player's. The one that last started a
-        /// load owns it, and only the owner stops it, reloads it or reports its
-        /// errors, so the idle wrapper can't act on a session that isn't its own.
+    #if os(iOS) || os(macOS) || os(tvOS)
+        /// The iPhone, the Mac and the Apple TV run two wrappers over the one
+        /// engine: the Flutter player's and the native player's. The one that
+        /// last started a load owns it, and only the owner stops it, reloads
+        /// it or reports its errors, so the idle wrapper can't act on a
+        /// session that isn't its own.
         private static weak var engineOwner: AetherPlayerWrapper?
         static var activePlaybackOwner: AetherPlayerWrapper? { engineOwner }
         private var isShutDown = false
@@ -94,7 +95,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             Self.engineOwner == nil || Self.engineOwner === self
         }
     #else
-        /// The television has one wrapper at a time.
+        /// Other platforms have one wrapper at a time.
         private var ownsEngine: Bool { true }
     #endif
 
@@ -1187,7 +1188,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             state = .error
             return
         }
-        #if os(iOS) || os(macOS)
+        #if os(iOS) || os(macOS) || os(tvOS)
             if Self.engineOwner !== self {
                 Self.engineOwner?.endNativePrimaryBridge(restoreNative: false)
                 // The other wrapper deactivates the shared audio session when
@@ -1252,7 +1253,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         if !audioOnly {
             await waitForSurface()
         }
-        #if os(iOS) || os(macOS)
+        #if os(iOS) || os(macOS) || os(tvOS)
             // Closing the player while the load waited for its surface would
             // otherwise start playback with nothing on screen to stop it.
             guard !isShutDown else { return }
@@ -1471,7 +1472,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     func stop() {
         loadGeneration &+= 1
         resetSecondarySubtitle()
-        #if os(iOS) || os(macOS)
+        #if os(iOS) || os(macOS) || os(tvOS)
             // A stop from a wrapper that was shut down, or that another one has
             // taken the engine from, would land on whatever plays next.
             if ownsEngine && !isShutDown {
@@ -1493,7 +1494,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         resetSecondarySubtitle()
         stopObservingForegroundReturn()
         guard let engine = Self.sharedEngine() else { return }
-        #if os(iOS) || os(macOS)
+        #if os(iOS) || os(macOS) || os(tvOS)
             let owned = ownsEngine
             isShutDown = true
             if Self.engineOwner === self { Self.engineOwner = nil }
@@ -1515,7 +1516,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         subtitleOverlay.clear()
         resetAssState()
         nowPlaying.teardown()
-        #if os(iOS) || os(macOS)
+        #if os(iOS) || os(macOS) || os(tvOS)
             // The audio session is shared with the other wrapper, so only the
             // owner lets it go.
             if owned {
