@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get_it/get_it.dart';
@@ -86,7 +87,7 @@ class AetherBackend with SubtitleDelayState, AppleSecondarySubtitleControls
   // A torn down session stops pushing state, so the last buffering value the
   // channel sent stays latched and the player keeps its loading overlay with
   // nothing left to clear it. This does not resume playback, it turns a silent
-  // hang into a failure the manager can surface.
+  // hang into a lost connection the manager can reconnect or surface.
   static const _stallTimeoutMs = 30000;
   Timer? _stallTimer;
   bool _stallSawPlayback = false;
@@ -476,7 +477,7 @@ class AetherBackend with SubtitleDelayState, AppleSecondarySubtitleControls
       return;
     }
 
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final nowMs = clock.now().millisecondsSinceEpoch;
     final positionMs = _position.inMilliseconds;
     if (_stallSinceMs == 0 || positionMs != _stallLastPositionMs) {
       _stallSinceMs = nowMs;
@@ -486,9 +487,16 @@ class AetherBackend with SubtitleDelayState, AppleSecondarySubtitleControls
     if (nowMs - _stallSinceMs < _stallTimeoutMs) return;
 
     _stopStallWatchdog();
+    _log(
+      'Buffering stalled for ${_stallTimeoutMs ~/ 1000}s at ${positionMs}ms, '
+      'reporting a lost connection',
+      level: LogLevel.warning,
+    );
+    // Report a lost connection so the manager reconnects a server stream at
+    // its position. Not recoverable, so anything it can't reconnect fails.
     _handleEvent(<String, dynamic>{
       'event': 'playerError',
-      'kind': 'playback_stalled',
+      'kind': 'network',
       'recoverable': false,
     });
   }
