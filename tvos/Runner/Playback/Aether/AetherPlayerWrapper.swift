@@ -77,8 +77,13 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     private static var _sharedEngine: AetherEngine?
     static func sharedEngine() -> AetherEngine? {
         if let engine = _sharedEngine { return engine }
-        _sharedEngine = try? AetherEngine()
-        return _sharedEngine
+        guard let engine = try? AetherEngine() else { return nil }
+        // The player view is the bare layer, so the engine activates the
+        // session after the display mode switch and releases it on stop.
+        engine.nativeAudioSessionActivationEnabled = true
+        engine.deactivatesAudioSessionOnStop = true
+        _sharedEngine = engine
+        return engine
     }
 
     #if os(iOS)
@@ -128,7 +133,6 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     private var nativeSubtitlePresentationRequired = false
     private var cancellables = Set<AnyCancellable>()
     private var surfaceAttachedContinuations: [CheckedContinuation<Void, Never>] = []
-    private var audioSessionActive = false
     private var isAudioOnlySession = false
     #if os(iOS) || os(tvOS)
         private var audioNowPlayingInfo: [String: Any] = [:]
@@ -1184,9 +1188,6 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         #if os(iOS)
             if Self.engineOwner !== self {
                 Self.engineOwner?.endNativePrimaryBridge(restoreNative: false)
-                // The other wrapper deactivates the shared audio session when
-                // it shuts down, so this one can't trust its own flag.
-                audioSessionActive = false
                 Self.engineOwner = self
             }
         #endif
@@ -1249,7 +1250,6 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             guard !isShutDown else { return }
         #endif
         guard loadGeneration == generation else { return }
-        activateAudioSession()
 
         let isRemotePlaylist = url.path.lowercased().hasSuffix(".m3u8")
         #if canImport(Libass)
@@ -1498,17 +1498,6 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         subtitleOverlay.clear()
         resetAssState()
         nowPlaying.teardown()
-        #if os(iOS)
-            // The audio session is shared with the other wrapper, so only the
-            // owner lets it go.
-            if owned {
-                deactivateAudioSession()
-            } else {
-                audioSessionActive = false
-            }
-        #else
-            deactivateAudioSession()
-        #endif
         state = .stopped
     }
 
@@ -2522,19 +2511,6 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
 
     // MARK: - Audio session
 
-    private func activateAudioSession() {
-        // macOS has no AVAudioSession, audio routing is system managed.
-        #if os(iOS) || os(tvOS)
-            guard !audioSessionActive else { return }
-            do {
-                try AVAudioSession.sharedInstance().setActive(true)
-                audioSessionActive = true
-            } catch {
-                // Non-fatal: the engine's AVPlayer host can still activate.
-            }
-        #endif
-    }
-
     /// Binaural is for headphones. On a TV or a receiver it would fold surround down to stereo.
     private var outputIsHeadphones: Bool {
         #if os(iOS) || os(tvOS)
@@ -2543,15 +2519,6 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
                 .contains { ports.contains($0.portType) }
         #else
             return false
-        #endif
-    }
-
-    private func deactivateAudioSession() {
-        #if os(iOS) || os(tvOS)
-            guard audioSessionActive else { return }
-            audioSessionActive = false
-            try? AVAudioSession.sharedInstance().setActive(
-                false, options: .notifyOthersOnDeactivation)
         #endif
     }
 
