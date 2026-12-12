@@ -31,23 +31,24 @@ final class AppleTvAudioChannel: NSObject {
     private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         switch call.method {
         case "audioCapabilities":
-            result(AppleTvAudioChannel.currentCapabilities())
+            result(MainActor.assumeIsolated { AppleTvAudioChannel.currentCapabilities() })
         default:
             result(FlutterMethodNotImplemented)
         }
     }
 
     /// Reads the current output capabilities, focused on the output channel count.
+    /// Leaves out `maxPcmChannels` when the count can't be trusted, so Dart keeps
+    /// the last one it detected.
+    @MainActor
     static func currentCapabilities() -> [String: Any] {
         let session = AVAudioSession.sharedInstance()
-        let maxChannels = max(2, resolvedMaxOutputChannels(session))
         let route = resolveRouteType(session)
         // The engine stream-copies AC3 and EAC3 into the fMP4 it hands AVPlayer, so those
         // reach HDMI as a bitstream and the system decides what the receiver gets. Every
         // other codec is decoded to PCM before the player sees it.
         let bitstreamsToHdmi = route == "hdmi"
-        return [
-            "maxPcmChannels": maxChannels,
+        var capabilities: [String: Any] = [
             "activeRouteType": route,
             "routeSupportsHdAudio": false,
             "canDecodeAc3": true,
@@ -65,24 +66,21 @@ final class AppleTvAudioChannel: NSObject {
             "canPassthroughTrueHd": false,
             "canPassthroughTrueHdJoc": false,
         ]
+        if let channels = negotiatedMaxOutputChannels(session) {
+            capabilities["maxPcmChannels"] = max(2, channels)
+        }
+        return capabilities
     }
 
-    private static func resolvedMaxOutputChannels(_ session: AVAudioSession) -> Int {
+    /// The output channel count, or nil before playback has negotiated it:
+    /// an idle session reports the idle HDMI link, which is often stereo.
+    @MainActor
+    private static func negotiatedMaxOutputChannels(_ session: AVAudioSession) -> Int? {
         let current = session.maximumOutputNumberOfChannels
-        if current > 2 {
+        if current > 2 || AetherPlayerWrapper.hasActiveSession {
             return current
         }
-        do {
-            try session.setCategory(.playback, mode: .moviePlayback, policy: .longFormAudio)
-            try session.setActive(true)
-            let negotiated = session.maximumOutputNumberOfChannels
-            if negotiated > 2 {
-                try? session.setPreferredOutputNumberOfChannels(negotiated)
-            }
-            return negotiated
-        } catch {
-            return current
-        }
+        return nil
     }
 
     private static func resolveRouteType(_ session: AVAudioSession) -> String {
@@ -93,8 +91,8 @@ final class AppleTvAudioChannel: NSObject {
     }
 
     private func emit() {
-        let caps = AppleTvAudioChannel.currentCapabilities()
         DispatchQueue.main.async { [weak self] in
+            let caps = MainActor.assumeIsolated { AppleTvAudioChannel.currentCapabilities() }
             self?.eventSink?(caps)
         }
     }

@@ -252,6 +252,29 @@ void main() {
     });
   });
 
+  group('route events without a channel count', () {
+    test('keep the count detected before', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      PlatformDetection.setTvMode(true);
+      AudioCapabilityProbe.apply(_profile(maxPcmChannels: 6));
+      AudioCapabilityProbe.listenForRouteChanges();
+
+      await _emit(
+        _profile(maxPcmChannels: 6).toMap()..remove('maxPcmChannels'),
+      );
+      expect(PlatformDetection.maxPcmChannelsAudio, 6);
+    });
+
+    test('fall back to the default when nothing was detected', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      PlatformDetection.setTvMode(true);
+      AudioCapabilityProbe.listenForRouteChanges();
+
+      await _emit(_profile().toMap()..remove('maxPcmChannels'));
+      expect(PlatformDetection.maxPcmChannelsAudio, 8);
+    });
+  });
+
   group('DeviceCapabilityCache', () {
     test('maps round-trip', () async {
       await DeviceCapabilityCache.writeMap('test_key', {
