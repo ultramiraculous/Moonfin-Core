@@ -74,12 +74,24 @@ class AudioCapabilityProbe {
         'audioCapabilities',
       );
       if (raw == null) return null;
-      return AudioCapabilityProfile.fromMap(
-        raw.map((key, value) => MapEntry(key.toString(), value)),
-      );
+      return _profileFromPlatform(raw);
     } catch (_) {
       return null;
     }
+  }
+
+  /// tvOS leaves out the channel count until a playback has negotiated the
+  /// route, so an answer without one keeps the count detected before.
+  static AudioCapabilityProfile _profileFromPlatform(
+    Map<dynamic, dynamic> raw,
+  ) {
+    final values = raw.map((key, value) => MapEntry(key.toString(), value));
+    final previous =
+        PlatformDetection.audioCapabilitiesSnapshot['maxPcmChannels'];
+    if (!values.containsKey('maxPcmChannels') && previous != null) {
+      values['maxPcmChannels'] = previous;
+    }
+    return AudioCapabilityProfile.fromMap(values);
   }
 
   /// A result that looks like the "nothing connected / not yet enumerated"
@@ -226,11 +238,7 @@ class AudioCapabilityProbe {
         // to the box's phantom speaker. The guards inside apply keep either
         // from clobbering a good snapshot on the spot, while a genuine
         // downgrade like unplugging an AVR still lands once it has held.
-        apply(
-          AudioCapabilityProfile.fromMap(
-            event.map((key, value) => MapEntry(key.toString(), value)),
-          ),
-        );
+        apply(_profileFromPlatform(event));
       }
     }, onError: (_) {});
     return _subscription;

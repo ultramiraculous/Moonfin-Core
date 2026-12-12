@@ -87,6 +87,15 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         return engine
     }
 
+    /// Whether the shared engine is in a playback session, which means the
+    /// audio route has been negotiated for it.
+    static var hasActiveSession: Bool {
+        switch _sharedEngine?.state {
+        case nil, .idle, .ended, .error: return false
+        default: return true
+        }
+    }
+
     #if os(iOS) || os(macOS)
         /// The iPhone and the Mac run two wrappers over the one engine: the
         /// Flutter player's and the native player's. The one that last started a
