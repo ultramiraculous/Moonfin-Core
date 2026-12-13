@@ -1,7 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:moonfin/data/repositories/item_mutation_repository.dart';
 import 'package:moonfin/data/services/media_server_client_factory.dart';
-import 'package:moonfin/util/detail_playback_info.dart';
+import 'package:moonfin/data/repositories/mdblist_repository.dart';
+import 'package:moonfin/data/repositories/tmdb_repository.dart';
+import 'package:moonfin/data/viewmodels/item_detail_view_model.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 
@@ -71,20 +74,19 @@ class _FakePlaybackManager extends Fake implements PlaybackManager {
 
 void main() {
   late _ChannelPlaybackApi api;
+  late ItemDetailViewModel vm;
 
   void register({bool probes = true}) {
     api = _ChannelPlaybackApi(probes: probes);
-    GetIt.instance.registerSingleton<MediaServerClient>(_FakeClient(api));
+    final client = _FakeClient(api);
     GetIt.instance.registerSingleton<PlaybackManager>(_FakePlaybackManager());
-    GetIt.instance.registerSingleton<MediaServerClientFactory>(
-      MediaServerClientFactory(
-        deviceInfo: const DeviceInfo(
-          id: 'device',
-          name: 'Device',
-          appName: 'Moonfin',
-          appVersion: '1.0.0',
-        ),
-      ),
+    final tmdb = TmdbRepository(client);
+    vm = ItemDetailViewModel(
+      itemId: '620157',
+      client: client,
+      mutations: ItemMutationRepository(client),
+      mdbListRepository: MdbListRepository(client, tmdb),
+      tmdbRepository: tmdb,
     );
   }
 
@@ -96,7 +98,7 @@ void main() {
     bool hasOtherVersions = false,
     String serverId = '',
   }) =>
-      fetchDetailPlaybackInfo(
+      vm.playbackInfo(
         itemId: '620157',
         serverId: serverId,
         mediaSourceId: mediaSourceId,
@@ -151,13 +153,29 @@ void main() {
     expect(result.mediaSources.map((s) => s.id), [_probedId, _placeholderId]);
   });
 
+  test('asks once for the same tracks, however many times it is asked',
+      () async {
+    register();
+
+    await Future.wait([fetch(_probedId), fetch(_probedId)]);
+    await fetch(_probedId);
+
+    expect(api.requestedSourceIds, [_probedId]);
+  });
+
   test('asks the item\'s own server when one is named', () async {
     register();
-    final other = _ChannelPlaybackApi();
-    GetIt.instance<MediaServerClientFactory>().putClient(
-      's2',
-      _FakeClient(other),
+    final factory = MediaServerClientFactory(
+      deviceInfo: const DeviceInfo(
+        id: 'device',
+        name: 'Device',
+        appName: 'Moonfin',
+        appVersion: '1.0.0',
+      ),
     );
+    GetIt.instance.registerSingleton<MediaServerClientFactory>(factory);
+    final other = _ChannelPlaybackApi();
+    factory.putClient('s2', _FakeClient(other));
 
     await fetch(null, serverId: 's2');
 
@@ -165,14 +183,10 @@ void main() {
     expect(api.requestedSourceIds, isEmpty);
   });
 
-  test('falls back to the active client for an empty server id', () async {
+  test('uses the page\'s server for an empty server id', () async {
     register();
-    GetIt.instance<MediaServerClientFactory>().putClient(
-      's2',
-      _FakeClient(_ChannelPlaybackApi()),
-    );
 
-    await fetch(null, serverId: '');
+    await fetch(null);
 
     expect(api.requestedSourceIds, isNotEmpty);
   });

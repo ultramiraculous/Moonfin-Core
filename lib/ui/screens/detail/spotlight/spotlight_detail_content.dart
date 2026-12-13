@@ -281,27 +281,11 @@ class _SpotlightDetailContentState extends State<SpotlightDetailContent> {
     final item = _vm.item;
     if (item == null || _tmdbStudiosItemId == item.id) return;
     _tmdbStudiosItemId = item.id;
-
-    final tmdbId = item.tmdbId;
-    final tmdbType = TmdbRepository.tmdbMediaTypeForItemType(item.type);
-    final pluginAvailable = GetIt.instance<PluginSyncService>().pluginAvailable;
-    if (tmdbType == null || tmdbId == null || !pluginAvailable) {
-      if (_tmdbStudios.isNotEmpty && mounted) {
-        setState(() => _tmdbStudios = const []);
-      }
-      return;
-    }
-
-    final companies = await GetIt.instance<TmdbRepository>()
-        .getProductionCompanies(
-          tmdbId: tmdbId,
-          type: tmdbType,
-        );
-    if (!mounted || companies == null) return;
+    final companies = await _vm.studioLogos();
     // The item can swap while this is in flight, and a slower response for
     // the previous one would otherwise land on the current page.
-    if (_vm.item?.id != item.id) return;
-    setState(() => _tmdbStudios = companies);
+    if (!mounted || _vm.item?.id != item.id) return;
+    setState(() => _tmdbStudios = companies ?? const []);
   }
 
   // ---------------------------------------------------------------------------

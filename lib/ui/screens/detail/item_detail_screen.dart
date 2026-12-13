@@ -433,8 +433,11 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
       cardItem: widget.cardItem,
     );
     _viewModel.seerrOnlyTitle = widget.seerrTitle;
-    _viewModel.addListener(_onChanged);
     _sectionVisibility = DetailSectionVisibility.of(_prefs);
+    _viewModel.drawsSection = (type, section) =>
+        _sectionVisibility.shows(section) &&
+        detailScreenDraws(_screenFor(type), section);
+    _viewModel.addListener(_onChanged);
     _prefs.addListener(_onPrefsChanged);
     GetIt.instance<PluginSyncService>().addListener(_onPrefsChanged);
     if (GetIt.instance.isRegistered<IncompleteRecordingsService>()) {
@@ -653,8 +656,10 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
         null => null,
       };
 
-  DetailScreen get _screen => pickDetailScreen(
-    type: _knownType,
+  DetailScreen get _screen => _screenFor(_knownType);
+
+  DetailScreen _screenFor(String? type) => pickDetailScreen(
+    type: type,
     style: _prefs.get(UserPreferences.detailScreenStyle),
     kidsMode: _prefs.get(UserPreferences.kidsModeEnabled),
     quickLook: widget.quickLook,
@@ -743,6 +748,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen>
     _sectionVisibility = sections;
     setState(() {});
     _maybeLoadParentCollections();
+    _viewModel.loadNewlyDrawnSections();
     if (sectionsChanged) _recoverFocusAfterSectionChange();
   }
 

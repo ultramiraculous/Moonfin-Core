@@ -52,18 +52,25 @@ String formatEpisodeWriterRole(AppLocalizations l10n, String? role) {
 /// For a season:
 /// 1. If [seriesId] is provided, attempts to fetch series people and extract
 ///    actors.
+///
+/// [seriesData], when given, supplies the series item in place of a request.
 Future<List<Map<String, dynamic>>> resolveParentCast({
   required MediaServerClient client,
   String? seasonId,
   String? seriesId,
+  Future<Map<String, dynamic>?> Function(String seriesId)? seriesData,
 }) async {
   if (seasonId != null && seasonId.isNotEmpty) {
-    final actors = await _actorsOf(client, seasonId);
+    final actors = await _actorsOf(() => client.itemsApi.getItem(seasonId));
     if (actors.isNotEmpty) return actors;
   }
 
   if (seriesId != null && seriesId.isNotEmpty) {
-    final actors = await _actorsOf(client, seriesId);
+    final actors = await _actorsOf(
+      seriesData != null
+          ? () => seriesData(seriesId)
+          : () => client.itemsApi.getItem(seriesId),
+    );
     if (actors.isNotEmpty) return actors;
   }
 
@@ -71,12 +78,11 @@ Future<List<Map<String, dynamic>>> resolveParentCast({
 }
 
 Future<List<Map<String, dynamic>>> _actorsOf(
-  MediaServerClient client,
-  String id,
+  Future<Map<String, dynamic>?> Function() fetch,
 ) async {
   try {
-    final data = await client.itemsApi.getItem(id);
-    final people = (data['People'] as List?)
+    final data = await fetch();
+    final people = (data?['People'] as List?)
         ?.whereType<Map>()
         .map((p) => p.cast<String, dynamic>())
         .toList(growable: false);
