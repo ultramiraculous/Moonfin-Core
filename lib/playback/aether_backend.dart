@@ -37,7 +37,8 @@ class AetherBackend with SubtitleDelayState, AppleSecondarySubtitleControls
         PlayerBackend,
         SubtitleLoadingBackend,
         SecondarySubtitleBackend,
-        PlaybackNetworkStatsSource {
+        PlaybackNetworkStatsSource,
+        ReconnectPictureHolder {
   AetherBackend(this._prefs) {
     _eventSub = _events.receiveBroadcastStream().listen(
       _handleEvent,
@@ -431,6 +432,10 @@ class AetherBackend with SubtitleDelayState, AppleSecondarySubtitleControls
 
   @override
   PlaybackNetworkStats? get networkStats => _networkStats;
+
+  @override
+  Future<bool> holdPictureForReconnect() async =>
+      await _invoke<bool>('holdPictureForReconnect') ?? false;
 
   @override
   Future<void> stop() async {

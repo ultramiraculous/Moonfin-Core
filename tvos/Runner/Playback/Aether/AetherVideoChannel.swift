@@ -66,6 +66,13 @@ final class AetherVideoChannel: NSObject, FlutterStreamHandler {
                 #endif
                 return
             }
+            // Answered once the picture is up, so the stop that follows can't overtake it.
+            if call.method == "holdPictureForReconnect" {
+                Task { @MainActor in
+                    result(await self?.playerIfCreated?.holdPictureForReconnect() ?? false)
+                }
+                return
+            }
             result(nil)
             Task { @MainActor in self?.handle(call) }
         }

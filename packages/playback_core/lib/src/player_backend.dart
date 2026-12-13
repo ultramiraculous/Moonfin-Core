@@ -76,6 +76,13 @@ abstract interface class SubtitleLoadingBackend {
   Stream<bool> get subtitleLoadingStream;
 }
 
+/// Keeps the picture on screen while a reconnect reopens the stream, until the
+/// new stream shows its first frame. Backends opt in by implementing this.
+abstract interface class ReconnectPictureHolder {
+  /// Whether a picture went up. The stop that follows leaves it there.
+  Future<bool> holdPictureForReconnect();
+}
+
 /// Reports which secondary subtitle controls a backend supports.
 abstract interface class SecondarySubtitleBackend {
   bool get supportsSecondarySubtitleDelay;

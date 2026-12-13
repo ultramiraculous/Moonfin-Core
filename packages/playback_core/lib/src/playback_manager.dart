@@ -406,6 +406,7 @@ class PlaybackManager implements AudioOwnable {
   bool get _reconnectInFlight =>
       _reconnectInFlightGeneration == _reconnectGeneration;
   bool _reconnecting = false;
+  bool _reconnectPictureHeld = false;
   Timer? _reconnectRetry;
   Timer? _reconnectProvenTimer;
   final _reconnectingController = StreamController<bool>.broadcast();
@@ -2457,6 +2458,7 @@ class PlaybackManager implements AudioOwnable {
   void _setReconnecting(bool value) {
     if (_reconnecting == value) return;
     _reconnecting = value;
+    if (!value) _reconnectPictureHeld = false;
     _reconnectingController.add(value);
   }
 
@@ -2521,6 +2523,7 @@ class PlaybackManager implements AudioOwnable {
     _reconnectInFlightGeneration = generation;
     var failed = false;
     _diagnosticLogger?.call('Reconnecting after $trigger, attempt $attempt');
+    await _holdPictureForReconnect();
     // A failed attempt can emit a failed bringup state on its way out; the
     // budget, not one attempt, decides whether the viewer sees a failure.
     final hold = _holdFailedBringup();
@@ -2553,6 +2556,18 @@ class PlaybackManager implements AudioOwnable {
         intent == _viewerIntentGeneration) {
       _scheduleReconnect('retry-after-failure');
     }
+  }
+
+  /// Asks the player to keep its last picture up while the stream reopens,
+  /// once per reconnect.
+  Future<void> _holdPictureForReconnect() async {
+    final backend = _backend;
+    if (_reconnectPictureHeld || backend is! ReconnectPictureHolder) return;
+    try {
+      _reconnectPictureHeld = await (backend as ReconnectPictureHolder)
+          .holdPictureForReconnect()
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {}
   }
 
   /// The stream opened again. The reconnecting label goes, and the budget
