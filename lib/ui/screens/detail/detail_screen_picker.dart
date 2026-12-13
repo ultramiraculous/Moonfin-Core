@@ -1,3 +1,4 @@
+import '../../../preference/detail_section_layout.dart';
 import '../../../preference/preference_constants.dart';
 
 /// The page that draws an item's details.
@@ -123,3 +124,14 @@ DetailScreen _styleScreen(DetailScreenStyle style, String? type) {
     DetailScreenStyle.frost => page ? DetailScreen.frost : DetailScreen.modern,
   };
 }
+
+/// Whether [screen] has a place for [section]. A theme's trees and Kids Mode's
+/// pages are taken to show every section.
+bool detailScreenDraws(DetailScreen screen, DetailSection section) =>
+    switch (screen) {
+      DetailScreen.detailsTree ||
+      DetailScreen.personTree ||
+      DetailScreen.kids => true,
+      DetailScreen.none => false,
+      _ => section.styles.contains(screen.skeletonStyle),
+    };

@@ -1,6 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
-import 'package:moonfin/util/detail_playback_info.dart';
+import 'package:moonfin/data/repositories/item_mutation_repository.dart';
+import 'package:moonfin/data/repositories/mdblist_repository.dart';
+import 'package:moonfin/data/repositories/tmdb_repository.dart';
+import 'package:moonfin/data/viewmodels/item_detail_view_model.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 
@@ -70,11 +73,20 @@ class _FakePlaybackManager extends Fake implements PlaybackManager {
 
 void main() {
   late _ChannelPlaybackApi api;
+  late ItemDetailViewModel vm;
 
   void register({bool probes = true}) {
     api = _ChannelPlaybackApi(probes: probes);
-    GetIt.instance.registerSingleton<MediaServerClient>(_FakeClient(api));
+    final client = _FakeClient(api);
     GetIt.instance.registerSingleton<PlaybackManager>(_FakePlaybackManager());
+    final tmdb = TmdbRepository(client);
+    vm = ItemDetailViewModel(
+      itemId: '620157',
+      client: client,
+      mutations: ItemMutationRepository(client),
+      mdbListRepository: MdbListRepository(client, tmdb),
+      tmdbRepository: tmdb,
+    );
   }
 
   setUp(() => GetIt.instance.reset());
@@ -84,7 +96,7 @@ void main() {
     String? mediaSourceId, {
     bool hasOtherVersions = false,
   }) =>
-      fetchDetailPlaybackInfo(
+      vm.playbackInfo(
         itemId: '620157',
         mediaSourceId: mediaSourceId,
         audioStreamIndex: null,
@@ -136,5 +148,15 @@ void main() {
 
     expect(api.requestedSourceIds, [null]);
     expect(result.mediaSources.map((s) => s.id), [_probedId, _placeholderId]);
+  });
+
+  test('asks once for the same tracks, however many times it is asked',
+      () async {
+    register();
+
+    await Future.wait([fetch(_probedId), fetch(_probedId)]);
+    await fetch(_probedId);
+
+    expect(api.requestedSourceIds, [_probedId]);
   });
 }

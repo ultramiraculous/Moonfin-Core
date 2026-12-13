@@ -24,7 +24,6 @@ import '../../../../preference/detail_section_layout.dart';
 import '../../../../preference/user_preferences.dart';
 import '../../../../preference/preference_constants.dart';
 import '../../../../util/seerr_credits.dart';
-import '../../../../util/detail_playback_info.dart';
 import '../../../../util/detail_track_highlight.dart';
 import '../../../../util/direct_play_reasons_formatter.dart';
 import '../../../../util/episode_playability.dart';
@@ -56,7 +55,6 @@ import '../../../widgets/top_toolbar.dart';
 import '../../../widgets/skeleton/skeleton_home_row.dart';
 import '../../../../data/repositories/tmdb_repository.dart';
 import '../../../../data/services/seerr/seerr_api_models.dart';
-import '../../../../data/services/plugin_sync_service.dart';
 import '../../../../data/services/book_reader_service.dart';
 import '../collection_sort_dialog.dart';
 import '../detail_backdrop.dart';
@@ -389,7 +387,7 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         activeAudioIndex: effectiveAudio,
       );
 
-      final parsed = await fetchDetailPlaybackInfo(
+      final parsed = await _vm.playbackInfo(
         itemId: item.id,
         mediaSourceId: mediaSource?['Id']?.toString(),
         audioStreamIndex: _vm.selectedAudioIndex ?? effectiveAudio,
@@ -689,30 +687,16 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
     super.dispose();
   }
 
-  // Fetch the item's production companies from TMDB so the Studios tab can show
+  // Ask for the item's production companies from TMDB so the Studios tab can show
   // real studio logos. Needs the user's TMDB API key; without it or on failure
   // the tab falls back to Jellyfin studio names.
   Future<void> _loadStudioLogos() async {
     final item = _vm.item;
     if (item == null || _tmdbStudiosItemId == item.id) return;
     _tmdbStudiosItemId = item.id;
-
-    final tmdbId = item.tmdbId;
-    final tmdbType = TmdbRepository.tmdbMediaTypeForItemType(item.type);
-    final pluginAvailable = GetIt.instance<PluginSyncService>().pluginAvailable;
-    if (tmdbType == null || tmdbId == null || !pluginAvailable) {
-      if (_tmdbStudios.isNotEmpty && mounted) {
-        setState(() => _tmdbStudios = const []);
-      }
-      return;
-    }
-
-    final companies = await GetIt.instance<TmdbRepository>().getProductionCompanies(
-      tmdbId: tmdbId,
-      type: tmdbType,
-    );
-    if (!mounted || companies == null) return;
-    setState(() => _tmdbStudios = companies);
+    final companies = await _vm.studioLogos();
+    if (!mounted || _vm.item?.id != item.id) return;
+    setState(() => _tmdbStudios = companies ?? const []);
   }
 
   /// Right of the action buttons goes to the Up Next card when it's present,
