@@ -128,8 +128,14 @@ class _TestBackend extends Fake implements PlayerBackend {
   @override
   Future<void> resume() async => playing = true;
 
+  /// What the manager asked of the player, in order.
+  final List<String> calls = <String>[];
+
   @override
-  Future<void> stop() async => playing = false;
+  Future<void> stop() async {
+    calls.add('stop');
+    playing = false;
+  }
 
   @override
   Future<void> setSubtitleRendererMode(SubtitleRendererMode mode) async {}
@@ -139,6 +145,14 @@ class _TestBackend extends Fake implements PlayerBackend {
 
   @override
   void dispose() {}
+}
+
+class _HoldingBackend extends _TestBackend implements ReconnectPictureHolder {
+  @override
+  Future<bool> holdPictureForReconnect() async {
+    calls.add('hold');
+    return true;
+  }
 }
 
 /// Resolves and replans streams that authenticate with [token], in their
@@ -304,9 +318,10 @@ void _withPlayback(
   )
   body, {
   Map<String, dynamic> item = _movie,
+  _TestBackend? player,
 }) {
   fakeAsync((async) {
-    final backend = _TestBackend();
+    final backend = player ?? _TestBackend();
     final service = _TestService();
     final clock = async.getClock(DateTime(2026, 10, 30, 20));
     final manager = PlaybackManager()
@@ -982,6 +997,31 @@ void main() {
         async.flushMicrotasks();
         expect(manager.isReconnecting, isFalse);
         expect(manager.bringupState.phase, PlaybackBringupPhase.failed);
+      });
+    });
+
+    test('asks the player to hold its picture once, before the reopen', () {
+      final resolver = _Resolver();
+      final player = _HoldingBackend();
+      _withPlayback(player: player, resolver, (
+        async,
+        manager,
+        backend,
+        service,
+      ) {
+        resolver.unreachable = true;
+        player.calls.clear();
+        backend.errors.add({
+          'event': 'playerError',
+          'kind': 'network',
+          'recoverable': false,
+        });
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 8));
+
+        expect(resolver.requests.length, greaterThan(1));
+        expect(player.calls.first, 'hold');
+        expect(player.calls.where((call) => call == 'hold'), hasLength(1));
       });
     });
 

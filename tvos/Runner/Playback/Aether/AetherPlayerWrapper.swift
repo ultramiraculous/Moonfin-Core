@@ -98,6 +98,10 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     #endif
 
     private let playerView = AetherPlayerView()
+    /// Holds the last picture over the video while a reconnect reopens the
+    /// stream (see `holdPictureForReconnect()`).
+    private let reconnectStill = AetherStillView()
+    private var holdsPictureForReconnect = false
     let subtitleOverlay = SubtitleOverlay()
     let secondarySubtitleOverlay = SubtitleOverlay()
     private var pendingSecondarySubtitle: SecondarySubtitleSelection?
@@ -898,6 +902,9 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             view.insertSubview(subtitleOverlay, aboveSubview: playerView)
             secondarySubtitleOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.insertSubview(secondarySubtitleOverlay, aboveSubview: subtitleOverlay)
+            reconnectStill.frame = view.bounds
+            reconnectStill.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.insertSubview(reconnectStill, aboveSubview: playerView)
         #elseif canImport(AppKit)
             playerView.autoresizingMask = [.width, .height]
             view.addSubview(playerView, positioned: .below, relativeTo: nil)
@@ -905,6 +912,9 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
             view.addSubview(subtitleOverlay, positioned: .above, relativeTo: playerView)
             secondarySubtitleOverlay.autoresizingMask = [.width, .height]
             view.addSubview(secondarySubtitleOverlay, positioned: .above, relativeTo: subtitleOverlay)
+            reconnectStill.frame = view.bounds
+            reconnectStill.autoresizingMask = [.width, .height]
+            view.addSubview(reconnectStill, positioned: .above, relativeTo: playerView)
         #endif
         subtitleOverlay.videoRectProvider = { [weak self] in
             self?.currentVideoRect() ?? .zero
@@ -958,6 +968,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         guard videoView === view else { return }
         endNativePrimaryBridge(restoreNative: true)
         playerView.removeFromSuperview()
+        reconnectStill.removeFromSuperview()
         subtitleOverlay.removeFromSuperview()
         subtitleOverlay.videoRectProvider = nil
         secondarySubtitleOverlay.videoRectProvider = nil
@@ -1192,6 +1203,7 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
         #endif
         endNativePrimaryBridge(restoreNative: false)
         nativePrimaryBridgeFailure = nil
+        holdsPictureForReconnect = false
         // A load from a healthy or just ended session goes straight to
         // engine.load, whose internal supersede keeps the AVPlayer instance
         // and current item alive across the seam for PiP and Control Center.
@@ -1454,25 +1466,45 @@ final class AetherPlayerWrapper: NSObject, ObservableObject {
     func stop() {
         loadGeneration &+= 1
         resetSecondarySubtitle()
-        #if os(iOS)
-            // A stop from a wrapper that was shut down, or that another one has
-            // taken the engine from, would land on whatever plays next.
-            if ownsEngine && !isShutDown {
+        // An engine stop takes a reconnect's held picture down, and the next
+        // load replaces the paused session anyway.
+        if !holdsPictureForReconnect {
+            #if os(iOS)
+                // A stop from a wrapper that was shut down, or that another one has
+                // taken the engine from, would land on whatever plays next.
+                if ownsEngine && !isShutDown {
+                    Self.sharedEngine()?.stop(resetDisplayCriteria: false)
+                }
+            #else
                 Self.sharedEngine()?.stop(resetDisplayCriteria: false)
-            }
-        #else
-            Self.sharedEngine()?.stop(resetDisplayCriteria: false)
-        #endif
+            #endif
+        }
         resetStallTracking()
         state = .stopped
         subtitleOverlay.clear()
         resetAssState()
     }
 
+    /// Pauses and keeps the picture on screen until the next load shows its
+    /// first frame. Stops until then leave the engine's session paused.
+    @discardableResult
+    func holdPictureForReconnect() async -> Bool {
+        guard ownsEngine, reconnectStill.superview != nil,
+            let engine = Self.sharedEngine()
+        else { return false }
+        #if os(iOS)
+            guard !isShutDown else { return false }
+        #endif
+        reconnectStill.videoGravity = engine.videoGravity
+        holdsPictureForReconnect = await engine.holdOutgoingPicture(on: reconnectStill)
+        return holdsPictureForReconnect
+    }
+
     /// Full teardown on dismiss: resets display criteria, releases the view
     /// binding and the audio session. The engine itself stays alive.
     func shutdown() {
         loadGeneration &+= 1
+        holdsPictureForReconnect = false
         resetSecondarySubtitle()
         stopObservingForegroundReturn()
         guard let engine = Self.sharedEngine() else { return }

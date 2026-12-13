@@ -27,7 +27,7 @@ import 'subtitle_fonts.dart';
 
 class NativeApplePlayerBackend
     with SubtitleDelayState, AppleSecondarySubtitleControls
-    implements PlayerBackend, SecondarySubtitleBackend {
+    implements PlayerBackend, SecondarySubtitleBackend, ReconnectPictureHolder {
   NativeApplePlayerBackend(this._prefs) {
     _eventSub = _events.receiveBroadcastStream().listen(
       _handleEvent,
@@ -527,6 +527,10 @@ class NativeApplePlayerBackend
 
   @override
   LiveSeekWindow? get liveSeekWindow => null;
+
+  @override
+  Future<bool> holdPictureForReconnect() async =>
+      await _invoke<bool>('holdPictureForReconnect') ?? false;
 
   @override
   Future<void> stop() async {
