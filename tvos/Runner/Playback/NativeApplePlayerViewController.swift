@@ -396,6 +396,8 @@ final class NativeApplePlayerViewController: UIViewController {
     private let topContainer = UIView()
     #if os(iOS)
     private let topGradientLayer = CAGradientLayer()
+    private var closeLeading: NSLayoutConstraint?
+    private var airPlayTrailing: NSLayoutConstraint?
     #endif
     private let headerStack = UIStackView()
     private let logoImageView = UIImageView()
@@ -1647,6 +1649,7 @@ final class NativeApplePlayerViewController: UIViewController {
         #if os(iOS)
         topGradientLayer.frame = topContainer.bounds
         layoutGestureIndicators()
+        layoutTopBarButtons()
         #endif
     }
 
@@ -2047,6 +2050,7 @@ final class NativeApplePlayerViewController: UIViewController {
         isOnScreen = true
         #if os(iOS)
         becomeFirstResponder()
+        layoutTopBarButtons()
         #endif
         player.notifySurfaceReady()
         focusedZone = .buttons
@@ -4440,9 +4444,14 @@ extension NativeApplePlayerViewController {
         topContainer.addSubview(airPlayGlass)
         airPlayGlass.contentView.addSubview(airPlay)
 
+        let closeLeading = closeGlass.leadingAnchor.constraint(
+            equalTo: topContainer.leadingAnchor, constant: Self.margin)
+        let airPlayTrailing = airPlayGlass.trailingAnchor.constraint(
+            equalTo: topContainer.trailingAnchor, constant: -Self.margin)
+        self.closeLeading = closeLeading
+        self.airPlayTrailing = airPlayTrailing
         NSLayoutConstraint.activate([
-            closeGlass.leadingAnchor.constraint(
-                equalTo: topContainer.leadingAnchor, constant: Self.margin),
+            closeLeading,
             closeGlass.topAnchor.constraint(
                 equalTo: topContainer.safeAreaLayoutGuide.topAnchor, constant: 36),
             closeGlass.widthAnchor.constraint(equalToConstant: 104),
@@ -4452,8 +4461,7 @@ extension NativeApplePlayerViewController {
             close.topAnchor.constraint(equalTo: closeGlass.contentView.topAnchor),
             close.bottomAnchor.constraint(equalTo: closeGlass.contentView.bottomAnchor),
 
-            airPlayGlass.trailingAnchor.constraint(
-                equalTo: topContainer.trailingAnchor, constant: -Self.margin),
+            airPlayTrailing,
             airPlayGlass.centerYAnchor.constraint(equalTo: closeGlass.centerYAnchor),
             airPlayGlass.widthAnchor.constraint(equalToConstant: 104),
             airPlayGlass.heightAnchor.constraint(equalToConstant: 104),
@@ -4462,6 +4470,18 @@ extension NativeApplePlayerViewController {
             airPlay.widthAnchor.constraint(equalToConstant: 84),
             airPlay.heightAnchor.constraint(equalToConstant: 84),
         ])
+    }
+
+    /// Keeps Close and AirPlay clear of a camera or rounded corner at the side.
+    /// The host scales this view to fit the screen, so the window's safe area
+    /// is converted into this view's points rather than read from the view.
+    private func layoutTopBarButtons() {
+        guard let window = view.window else { return }
+        let safe = view.convert(window.bounds.inset(by: window.safeAreaInsets), from: window)
+        let left = max(Self.margin, safe.minX - view.bounds.minX)
+        let right = max(Self.margin, view.bounds.maxX - safe.maxX)
+        if closeLeading?.constant != left { closeLeading?.constant = left }
+        if airPlayTrailing?.constant != -right { airPlayTrailing?.constant = -right }
     }
 
     /// A drag sideways scrubs the way the remote's touch surface does, and one
