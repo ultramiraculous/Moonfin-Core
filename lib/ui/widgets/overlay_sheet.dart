@@ -468,11 +468,13 @@ class _OverlaySheetState<T> extends State<_OverlaySheet<T>>
                 child: SlideTransition(
                   position: _slide,
                   child: widget.anchor == null
-                      ? Align(
-                          alignment: widget.alignment,
-                          child: AnimatedContainer(
-                            duration: FocusTheme.animationDuration,
-                            child: Builder(builder: widget.builder),
+                      ? _foldAware(
+                          Align(
+                            alignment: widget.alignment,
+                            child: AnimatedContainer(
+                              duration: FocusTheme.animationDuration,
+                              child: Builder(builder: widget.builder),
+                            ),
                           ),
                         )
                       : CustomSingleChildLayout(
@@ -488,6 +490,10 @@ class _OverlaySheetState<T> extends State<_OverlaySheet<T>>
     );
   }
 }
+
+// Keep these sheets clear of FoldPopupArea's fold on iOS only.
+Widget _foldAware(Widget child) =>
+    PlatformDetection.isIOS ? DisplayFeatureSubScreen(child: child) : child;
 
 class _OverlaySheetScope extends InheritedWidget {
   final Future<void> Function(Object? result, {bool restoreFocus}) close;

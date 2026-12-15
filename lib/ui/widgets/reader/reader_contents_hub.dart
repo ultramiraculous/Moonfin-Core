@@ -5,6 +5,7 @@ import '../../../data/models/reader_settings.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../util/platform_detection.dart';
 import 'reader_chrome_bar.dart';
+import '../fold_popup_area.dart';
 
 class ReaderHubEntry {
   final String title;
@@ -66,7 +67,7 @@ Future<void> showReaderContentsHub({
   );
 
   if (PlatformDetection.useDesktopUi) {
-    return showGeneralDialog<void>(
+    return showFullWindowDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: AppLocalizations.of(context).readerContents,

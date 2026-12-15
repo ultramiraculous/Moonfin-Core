@@ -78,6 +78,7 @@ import 'util/idiom/app_ui_idiom.dart';
 import 'util/idiom/glass_capability.dart';
 import 'util/platform_detection.dart';
 import 'util/tv_ui_scale.dart';
+import 'ui/widgets/fold_popup_area.dart';
 import 'ui/widgets/overlay_sheet.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 import 'util/focus/key_event_utils.dart';
@@ -459,7 +460,7 @@ class _MoonfinAppState extends State<MoonfinApp> {
                           scale * systemScale * pixelScale,
                         ),
                       ),
-                      child: mainChild,
+                      child: FoldPopupArea(child: mainChild),
                     );
                   },
                 );
