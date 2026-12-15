@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../../../widgets/seerr/seerr_status_dot.dart';
 import '../shared/nouveau_segmented_selector.dart';
+import '../../../../widgets/fold_popup_area.dart';
 
 class NouveauSeasonSelector extends StatefulWidget {
   final List<int> seasonNumbers;
@@ -247,7 +248,7 @@ class NouveauSeasonSelectorState extends State<NouveauSeasonSelector>
 
     _phoneMenuOpen = true;
 
-    final selected = await showGeneralDialog<int>(
+    final selected = await showFullWindowDialog<int>(
       context: context,
       useRootNavigator: true,
       barrierDismissible: true,

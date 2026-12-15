@@ -13,6 +13,7 @@ import '../../../util/trace.dart';
 import '../baked_gradient.dart';
 import 'preference_tiles.dart';
 import 'settings_preview_scope.dart';
+import '../fold_popup_area.dart';
 
 /// Content that lays itself out across the whole window rather than in the
 /// side panel, the way the settings live preview does.
@@ -73,7 +74,7 @@ class SettingsPanel extends StatelessWidget {
     isOpenNotifier.value = true;
     _hidesScreen = _coversWindow(content);
     final navigatorKey = GlobalKey();
-    final future = showGeneralDialog<void>(
+    final future = showFullWindowDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: l10n.settings,
