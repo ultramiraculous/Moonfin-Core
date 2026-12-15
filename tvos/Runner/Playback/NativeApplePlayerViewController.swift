@@ -398,6 +398,7 @@ final class NativeApplePlayerViewController: UIViewController {
     private let topGradientLayer = CAGradientLayer()
     private var closeLeading: NSLayoutConstraint?
     private var airPlayTrailing: NSLayoutConstraint?
+    private var closeTop: NSLayoutConstraint?
     #endif
     private let headerStack = UIStackView()
     private let logoImageView = UIImageView()
@@ -4448,12 +4449,14 @@ extension NativeApplePlayerViewController {
             equalTo: topContainer.leadingAnchor, constant: Self.margin)
         let airPlayTrailing = airPlayGlass.trailingAnchor.constraint(
             equalTo: topContainer.trailingAnchor, constant: -Self.margin)
+        let closeTop = closeGlass.topAnchor.constraint(
+            equalTo: topContainer.safeAreaLayoutGuide.topAnchor, constant: 36)
         self.closeLeading = closeLeading
         self.airPlayTrailing = airPlayTrailing
+        self.closeTop = closeTop
         NSLayoutConstraint.activate([
             closeLeading,
-            closeGlass.topAnchor.constraint(
-                equalTo: topContainer.safeAreaLayoutGuide.topAnchor, constant: 36),
+            closeTop,
             closeGlass.widthAnchor.constraint(equalToConstant: 104),
             closeGlass.heightAnchor.constraint(equalToConstant: 104),
             close.leadingAnchor.constraint(equalTo: closeGlass.contentView.leadingAnchor),
@@ -4482,6 +4485,12 @@ extension NativeApplePlayerViewController {
         let right = max(Self.margin, view.bounds.maxX - safe.maxX)
         if closeLeading?.constant != left { closeLeading?.constant = left }
         if airPlayTrailing?.constant != -right { airPlayTrailing?.constant = -right }
+        // Option: level the buttons with the iPhone Duo cover camera, whose centre
+        // sits 48 pt from the top when the status column is at the side.
+        let column = max(window.safeAreaInsets.left, window.safeAreaInsets.right) >= 56
+        let cameraY = view.convert(CGPoint(x: 0, y: 48), from: window).y
+        let top = column ? max(36, cameraY - view.safeAreaInsets.top - 52) : 36
+        if closeTop?.constant != top { closeTop?.constant = top }
     }
 
     /// A drag sideways scrubs the way the remote's touch surface does, and one
