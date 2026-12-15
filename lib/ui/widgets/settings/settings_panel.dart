@@ -12,6 +12,7 @@ import '../../../util/focus/dpad_keys.dart';
 import '../../../util/trace.dart';
 import 'preference_tiles.dart';
 import 'settings_preview_scope.dart';
+import '../fold_popup_area.dart';
 
 /// Content that lays itself out across the whole window rather than in the
 /// side panel, the way the settings live preview does.
@@ -52,7 +53,7 @@ class SettingsPanel extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     isOpenNotifier.value = true;
     final navigatorKey = GlobalKey();
-    final future = showGeneralDialog<void>(
+    final future = showFullWindowDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: l10n.settings,
