@@ -362,25 +362,30 @@ class _NavigationLayoutState extends State<NavigationLayout>
           left: 0,
           right: 0,
           bottom: 0,
-          // The keyboard covers the bar anyway, and a bar riding up on top of
-          // it would hide the field that brought it up.
+          // Slide and fade the bar out while the keyboard is up, so it
+          // never rides up over the field that brought the keyboard up.
           child: IgnorePointer(
             ignoring: _keyboardVisible,
             child: AnimatedSlide(
               offset: _keyboardVisible ? const Offset(0, 1.2) : Offset.zero,
               duration: const Duration(milliseconds: 200),
               curve: Curves.easeOutCubic,
-              child: BottomNavbar(
-                activeRoute: widget.activeRoute,
-                chromeVisible: widget.showNavigationChrome,
-                minimized: _bottomMinimized,
-                onExpand: _expandBottomBar,
-                // The download progress bar pads the system inset itself,
-                // which it no longer touches once the bar sits under it.
-                header: MediaQuery.removePadding(
-                  context: context,
-                  removeBottom: true,
-                  child: const DownloadProgressBar(),
+              child: AnimatedOpacity(
+                opacity: _keyboardVisible ? 0 : 1,
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                child: BottomNavbar(
+                  activeRoute: widget.activeRoute,
+                  chromeVisible: widget.showNavigationChrome,
+                  minimized: _bottomMinimized,
+                  onExpand: _expandBottomBar,
+                  // The download progress bar pads the system inset itself,
+                  // which it no longer touches once the bar sits under it.
+                  header: MediaQuery.removePadding(
+                    context: context,
+                    removeBottom: true,
+                    child: const DownloadProgressBar(),
+                  ),
                 ),
               ),
             ),
