@@ -32,6 +32,7 @@ import '../../../playback/media3_player_backend.dart';
 import '../../../preference/preference_constants.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/clock_format.dart';
+import '../../../util/device_hinge.dart';
 import '../../../util/focus/dpad_keys.dart';
 import '../../../util/fullscreen_helper.dart';
 import '../../../util/remote_subtitle_labels.dart';
@@ -1580,9 +1581,23 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
   @override
   void onWindowLeaveFullScreen() => unawaited(_syncFullscreen());
 
+  HingeStatus _hinge = DeviceHinge.status.value;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final hinge = DeviceHinge.statusOf(context);
+    if (hinge == _hinge) return;
+    _hinge = hinge;
+    if (PlatformDetection.isMobile) _applyPlayerDisplayMode();
+  }
+
+  /// The landscape lock lets go while a folding phone is half open, so the
+  /// window turns with the phone and the guide can sit below the fold.
   void _applyPlayerDisplayMode() {
     setImmersive(true);
-    if (_forcedLandscape && !PlatformDetection.isTV) {
+    final halfOpen = DeviceHinge.status.value == HingeStatus.partiallyOpen;
+    if (_forcedLandscape && !PlatformDetection.isTV && !halfOpen) {
       SystemChrome.setPreferredOrientations([
         DeviceOrientation.landscapeLeft,
         DeviceOrientation.landscapeRight,
@@ -1850,7 +1865,7 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
   // the single existing video surface can be shrunk into the mini-player box
   // and shown for BOTH the media_kit and Media3 engines. See [_buildVideoSurface].
   Future<void> _showChannelPicker() async {
-    if (_isGuidePickerOpen) return;
+    if (_isGuidePickerOpen || DeviceHinge.isLaptopPosture(context)) return;
     _hideTimer?.cancel();
     _suppressBackNavigation();
     setState(() => _isGuidePickerOpen = true);
@@ -2218,9 +2233,8 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
                   }
                 }
               },
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
+              child: _splitAtFold(
+                [
                   _buildVideoSurface(),
                   _buildBufferingIndicator(),
                   _buildReconnectingOverlay(),
@@ -2252,6 +2266,47 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
     );
   }
 
+  /// Stacks the player's layers over the whole screen, or above the fold
+  /// with the guide below it while the phone stands half open like a laptop.
+  Widget _splitAtFold(List<Widget> playerLayers) {
+    final fold = DeviceHinge.laptopFoldY(context);
+    if (fold != null && _isGuidePickerOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _closeGuideOverlay();
+      });
+    }
+    // The player stays the first child either way, so folding keeps its view.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: fold == null ? 0 : null,
+          height: fold == null ? null : fold - DeviceHinge.creaseGap / 2,
+          child: Stack(fit: StackFit.expand, children: playerLayers),
+        ),
+        if (fold != null)
+          Positioned(
+            top: fold + DeviceHinge.creaseGap / 2,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: SafeArea(
+              top: false,
+              child: LiveTvGuideScreen(
+                embedded: true,
+                currentChannel: _currentChannel,
+                onChannelSelected: _onGuideChannelSelected,
+                onOpenRecordings: _openRecordings,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   // Fullscreen normally, or the mini-player box (geometry shared with the guide
   // overlay) while the in-player guide is open. The surface is only resized,
   // never recreated, so the Media3 SurfaceView keeps its decoder and frame-rate
@@ -2265,7 +2320,9 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
         LiveTvGuideScreen.miniPlayerVideoHeight,
       );
     }
-    return Rect.fromLTWH(0, 0, size.width, size.height);
+    final fold = DeviceHinge.laptopFoldY(context);
+    if (fold == null) return Rect.fromLTWH(0, 0, size.width, size.height);
+    return Rect.fromLTWH(0, 0, size.width, fold - DeviceHinge.creaseGap / 2);
   }
 
   Widget _buildVideoSurface() {
@@ -2704,13 +2761,15 @@ class _LiveTvPlayerScreenState extends State<LiveTvPlayerScreen>
               onPressed: _showChannelCarousel,
             ),
           ],
-          const SizedBox(width: AppSpacing.spaceSm),
-          _buildOverlayControlButton(
-            focusNode: PlatformDetection.isTV ? _tvGuideFocus : null,
-            icon: Icons.list_rounded,
-            tooltip: l10n.guide,
-            onPressed: () => unawaited(_showChannelPicker()),
-          ),
+          if (!DeviceHinge.isLaptopPosture(context)) ...[
+            const SizedBox(width: AppSpacing.spaceSm),
+            _buildOverlayControlButton(
+              focusNode: PlatformDetection.isTV ? _tvGuideFocus : null,
+              icon: Icons.list_rounded,
+              tooltip: l10n.guide,
+              onPressed: () => unawaited(_showChannelPicker()),
+            ),
+          ],
           if (PlatformDetection.isMobile) ...[
             const SizedBox(width: AppSpacing.spaceSm),
             _buildOverlayControlButton(
