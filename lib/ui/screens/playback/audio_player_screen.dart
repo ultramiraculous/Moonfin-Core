@@ -20,6 +20,7 @@ import '../../../data/services/cast/cast_service.dart';
 import '../../../data/services/cast/cast_target.dart';
 import '../../../data/services/media_server_client_factory.dart';
 import '../../../util/audio_artwork_url.dart';
+import '../../../util/device_hinge.dart';
 import '../../../playback/media3_player_backend.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/focus/dpad_keys.dart';
@@ -951,8 +952,9 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
     final size = MediaQuery.sizeOf(context);
     // Phones in landscape get the wide layout, without the D-pad handling.
     final wideLayout = _isWidePlayer || size.width > size.height;
+    final queuePanelOpen = _showQueue && !DeviceHinge.isLaptopPosture(context);
     final mobilePanelOpen =
-        !wideLayout && (_showQueue || (_showLyrics && _tvLyricsAvailable));
+        !wideLayout && (queuePanelOpen || (_showLyrics && _tvLyricsAvailable));
     // The phone hero fills the whole width, so it needs a larger image.
     final artUrl = item != null && !_manager.isOfflinePlayback
         ? _getArtUrl(item, maxHeight: wideLayout ? 600 : 1200)
@@ -1008,13 +1010,17 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
 
   /// Phone portrait: square art over a blurred, faded copy of itself,
   /// with the title row under it. Lyrics and Up Next replace the art.
+  ///
+  /// Half open like a laptop, the art or lyrics stay above the fold and the
+  /// controls and Up Next go below it.
   Widget _buildMobileBody(
     AggregatedItem? item,
     String? artUrl, {
     String? localPoster,
   }) {
     final topInset = MediaQuery.paddingOf(context).top;
-    final Widget? panel = _showQueue
+    final laptop = DeviceHinge.isLaptopPosture(context);
+    final Widget? panel = _showQueue && !laptop
         ? _buildQueueList()
         : _showLyrics && _tvLyricsAvailable
         ? LyricsView(
@@ -1025,78 +1031,95 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
           )
         : null;
 
+    final hero = panel != null
+        ? Padding(
+            padding: EdgeInsets.only(top: topInset),
+            child: Column(
+              children: [
+                _buildMobileTopBar(item),
+                Expanded(child: panel),
+              ],
+            ),
+          )
+        : Stack(
+            fit: StackFit.expand,
+            children: [
+              // The ambient background animates every frame, so the blur
+              // gets its own layer. The fade goes inside the blur so the
+              // backdrop ends fully clear at the bottom.
+              RepaintBoundary(
+                child: Opacity(
+                  opacity: 0.45,
+                  child: ImageFiltered(
+                    imageFilter: ui.ImageFilter.blur(
+                      sigmaX: 40,
+                      sigmaY: 40,
+                      tileMode: TileMode.decal,
+                    ),
+                    child: ShaderMask(
+                      shaderCallback: (rect) => const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.white,
+                          Colors.white,
+                          Colors.transparent,
+                        ],
+                        stops: [0.0, 0.62, 1.0],
+                      ).createShader(rect),
+                      blendMode: BlendMode.dstIn,
+                      child: _artImage(artUrl, localPoster),
+                    ),
+                  ),
+                ),
+              ),
+              Column(
+                children: [
+                  SizedBox(height: topInset),
+                  _buildMobileTopBar(item),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final artSize = math
+                            .min(
+                              constraints.maxWidth -
+                                  AppSpacing.space2xl * 2,
+                              constraints.maxHeight -
+                                  AppSpacing.spaceLg * 2,
+                            )
+                            .clamp(0.0, double.infinity);
+                        return Center(
+                          child: _artCard(artSize, artUrl, localPoster),
+                        );
+                      },
+                    ),
+                  ),
+                  _buildMobileMeta(item),
+                ],
+              ),
+            ],
+          );
+
+    if (laptop) {
+      return DeviceHinge.splitAtFold(
+        context,
+        topOffset: 0,
+        upper: hero,
+        lower: Column(
+          children: [
+            _buildProgressBar(item),
+            _buildTransportControls(item),
+            _buildMobileActions(item, showUpNext: false),
+            const SizedBox(height: AppSpacing.spaceSm),
+            Expanded(child: _buildQueueList()),
+          ],
+        ),
+      );
+    }
+
     return Column(
       children: [
-        Expanded(
-          child: panel != null
-              ? Padding(
-                  padding: EdgeInsets.only(top: topInset),
-                  child: Column(
-                    children: [
-                      _buildMobileTopBar(item),
-                      Expanded(child: panel),
-                    ],
-                  ),
-                )
-              : Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // The ambient background animates every frame, so the blur
-                    // gets its own layer. The fade goes inside the blur so the
-                    // backdrop ends fully clear at the bottom.
-                    RepaintBoundary(
-                      child: Opacity(
-                        opacity: 0.45,
-                        child: ImageFiltered(
-                          imageFilter: ui.ImageFilter.blur(
-                            sigmaX: 40,
-                            sigmaY: 40,
-                            tileMode: TileMode.decal,
-                          ),
-                          child: ShaderMask(
-                            shaderCallback: (rect) => const LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.white,
-                                Colors.white,
-                                Colors.transparent,
-                              ],
-                              stops: [0.0, 0.62, 1.0],
-                            ).createShader(rect),
-                            blendMode: BlendMode.dstIn,
-                            child: _artImage(artUrl, localPoster),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Column(
-                      children: [
-                        SizedBox(height: topInset),
-                        _buildMobileTopBar(item),
-                        Expanded(
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final artSize = math
-                                  .min(
-                                    constraints.maxWidth -
-                                        AppSpacing.space2xl * 2,
-                                    constraints.maxHeight -
-                                        AppSpacing.spaceLg * 2,
-                                  )
-                                  .clamp(0.0, double.infinity);
-                              return Center(
-                                child: _artCard(artSize, artUrl, localPoster),
-                              );
-                            },
-                          ),
-                        ),
-                        _buildMobileMeta(item),
-                      ],
-                    ),
-                  ],
-                ),
-        ),
+        Expanded(child: hero),
         _buildProgressBar(item),
         _buildTransportControls(item),
         _buildMobileActions(item),
@@ -1211,7 +1234,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
     );
   }
 
-  Widget _buildMobileActions(AggregatedItem? item) {
+  Widget _buildMobileActions(AggregatedItem? item, {bool showUpNext = true}) {
     final l10n = AppLocalizations.of(context);
 
     Widget action(
@@ -1284,12 +1307,13 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
               }),
               on: _showLyrics,
             ),
-          action(
-            Icons.queue_music,
-            l10n.upNext,
-            _toggleQueuePanel,
-            on: _showQueue,
-          ),
+          if (showUpNext)
+            action(
+              Icons.queue_music,
+              l10n.upNext,
+              _toggleQueuePanel,
+              on: _showQueue,
+            ),
           if (item != null && !_manager.isOfflinePlayback)
             action(
               Icons.playlist_add,
