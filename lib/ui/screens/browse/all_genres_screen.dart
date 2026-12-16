@@ -15,6 +15,7 @@ import '../../../preference/user_preferences.dart';
 import '../../../util/artwork_request_size.dart';
 import '../../../util/platform_detection.dart';
 import '../../navigation/destinations.dart';
+import '../../../util/safe_scroll_padding.dart';
 import '../../widgets/focus/focusable_toolbar_button.dart';
 import '../../widgets/focus/request_initial_focus.dart';
 import '../../widgets/genre_grid_card.dart';
@@ -462,20 +463,25 @@ class _AllGenresScreenState extends State<AllGenresScreen> {
         final isMobile = _isCompact(context);
         final desktopScale = _desktopUiScaleFactor();
         final hPad = isMobile ? 16.0 : _horizontalPadding * desktopScale;
+        final padding = withSafeSides(
+          context,
+          EdgeInsets.fromLTRB(hPad, 20, hPad, 32),
+        );
         final spacing = 16.0 * desktopScale;
-        final minColumns = _imageType == ImageType.banner
-            ? (constraints.maxWidth < 600 ? 1 : 2)
-            : (isMobile ? 1 : 2);
+        final minColumns =
+            _imageType == ImageType.banner && constraints.maxWidth < 600
+            ? 1
+            : 2;
         final maxColumns = isMobile ? 4 : 8;
         final crossAxisCount =
-            ((constraints.maxWidth - hPad * 2 + spacing) /
+            ((constraints.maxWidth - padding.horizontal + spacing) /
                     (_cardWidth() + spacing))
                 .floor()
                 .clamp(minColumns, maxColumns);
 
         return GridView.builder(
           controller: _scrollController,
-          padding: EdgeInsets.fromLTRB(hPad, 20, hPad, 32),
+          padding: padding,
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: crossAxisCount,
             mainAxisSpacing: spacing,
