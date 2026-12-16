@@ -1,0 +1,53 @@
+name: TestFlight (personal)
+
+# Re-signs each push to testflight-stack with this fork's own bundle ID and
+# team, adds the Xcode Cloud setup scripts, and force-pushes the result to
+# testflight, which Xcode Cloud builds and sends to TestFlight.
+
+on:
+  push:
+    branches: [testflight-stack]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: testflight
+  cancel-in-progress: true
+
+env:
+  BUNDLE_ID: ${{ vars.TESTFLIGHT_BUNDLE_ID || 'com.ultrachromatik.moonfin' }}
+  TEAM_ID: ${{ vars.TESTFLIGHT_TEAM_ID || 'K4CSK23N25' }}
+  KEEP_MANAGED: ${{ vars.TESTFLIGHT_KEEP_MANAGED_ENTITLEMENTS }}
+
+jobs:
+  sign:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: testflight-stack
+
+      - name: Re-sign and add the Xcode Cloud scripts
+        run: |
+          .github/testflight/personalize.sh
+          for platform in ios tvos; do
+            mkdir -p "$platform/ci_scripts"
+            cp .github/testflight/xcode-cloud/common.sh "$platform/ci_scripts/"
+            cp ".github/testflight/xcode-cloud/$platform/ci_post_clone.sh" "$platform/ci_scripts/"
+          done
+          git add -A -f ios tvos
+
+      - name: Push to testflight
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Sign as $BUNDLE_ID for TestFlight"
+          git push --force origin HEAD:refs/heads/testflight
+          {
+            echo "### testflight"
+            echo "\`$(git rev-parse --short HEAD)\` on testflight-stack \`$(git rev-parse --short HEAD~1)\`"
+            git log --format='- %s' --first-parent -50 HEAD~1 \
+              | sed -n 's/^- Merge \(.*\) into testflight-stack$/- \1/p'
+          } >> "$GITHUB_STEP_SUMMARY"
