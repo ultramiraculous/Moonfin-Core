@@ -42,19 +42,23 @@ class AddServerEmbyConnect extends AddServerOutcome {
 }
 
 /// Opens [AddServerDialog] centered on every platform. An address already in
-/// [controller] opens it on the address step.
+/// [controller] opens it on the address step. With [below], the dialog stays
+/// under that line on the screen while there is room for it there.
 Future<AddServerOutcome?> showAddServerDialog({
   required BuildContext context,
   required TextEditingController controller,
   required ServerRepository serverRepo,
+  double? below,
 }) {
   return showFocusRestoringDialog<AddServerOutcome>(
     context: context,
     barrierColor: const Color(0x99050710),
+    useSafeArea: below == null,
     builder: (ctx) => AddServerDialog(
       l10n: AppLocalizations.of(ctx),
       controller: controller,
       serverRepo: serverRepo,
+      below: below,
     ),
   );
 }
@@ -283,11 +287,15 @@ class AddServerDialog extends StatefulWidget {
   final TextEditingController controller;
   final ServerRepository serverRepo;
 
+  /// How far down the screen the dialog prefers to start, if anywhere.
+  final double? below;
+
   const AddServerDialog({
     super.key,
     required this.l10n,
     required this.controller,
     required this.serverRepo,
+    this.below,
   });
 
   @override
@@ -573,19 +581,9 @@ class _AddServerDialogState extends State<AddServerDialog> {
           ),
           child: child,
         ),
-        child: Dialog(
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          shadowColor: Colors.transparent,
-          elevation: 0,
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 20,
-            vertical: 24,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: ConstrainedBox(
+        child: _frame(
+          context,
+          ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
             child: _panel(
               AnimatedSize(
@@ -601,6 +599,30 @@ class _AddServerDialogState extends State<AddServerDialog> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _frame(BuildContext context, Widget child) {
+    final below = widget.below;
+    if (below == null) {
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        shadowColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        child: child,
+      );
+    }
+    final media = MediaQuery.of(context);
+    return CustomSingleChildLayout(
+      delegate: _BelowLayout(
+        below: below,
+        padding: media.padding,
+        keyboard: media.viewInsets.bottom,
+      ),
+      child: Material(type: MaterialType.transparency, child: child),
     );
   }
 
@@ -1400,4 +1422,55 @@ class _Spinner extends StatelessWidget {
       child: CircularProgressIndicator(strokeWidth: 2.4, color: _onAccent),
     );
   }
+}
+
+/// Places the dialog under [below] when it fits above the bottom margin, and
+/// otherwise moves it up as far as it must, but never higher than centered.
+class _BelowLayout extends SingleChildLayoutDelegate {
+  const _BelowLayout({
+    required this.below,
+    required this.padding,
+    required this.keyboard,
+  });
+
+  static const _margin = 24.0;
+  static const _side = 20.0;
+  static const _gap = 16.0;
+
+  final double below;
+  final EdgeInsets padding;
+  final double keyboard;
+
+  double get _top => padding.top + _margin;
+  double get _bottom =>
+      (keyboard > padding.bottom ? keyboard : padding.bottom) + _margin;
+  double get _left => padding.left + _side;
+  double get _right => padding.right + _side;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    return BoxConstraints.loose(
+      Size(
+        (constraints.maxWidth - _left - _right).clamp(0.0, double.infinity),
+        (constraints.maxHeight - _top - _bottom).clamp(0.0, double.infinity),
+      ),
+    );
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final room = size.height - _top - _bottom - childSize.height;
+    final centered = _top + room / 2;
+    final lowest = size.height - _bottom - childSize.height;
+    final preferred = below + _gap < lowest ? below + _gap : lowest;
+    final y = preferred > centered ? preferred : centered;
+    final x = _left + (size.width - _left - _right - childSize.width) / 2;
+    return Offset(x, y < _top ? _top : y);
+  }
+
+  @override
+  bool shouldRelayout(_BelowLayout oldDelegate) =>
+      below != oldDelegate.below ||
+      padding != oldDelegate.padding ||
+      keyboard != oldDelegate.keyboard;
 }
