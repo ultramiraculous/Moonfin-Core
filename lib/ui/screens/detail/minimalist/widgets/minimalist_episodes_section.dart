@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -26,6 +27,7 @@ import '../../detail_layout_metrics.dart';
 import '../../open_season_page.dart';
 import '../../play_item_on_screen.dart';
 import 'minimalist_episode_card.dart';
+import 'minimalist_rail_insets.dart';
 
 /// The gap between the season tabs and the rail under them.
 const double _kTabsToRail = 18;
@@ -313,7 +315,10 @@ class _MinimalistEpisodesSectionState extends State<MinimalistEpisodesSection> {
     bool showTabs,
   ) {
     double width({required bool description}) => minimalistEpisodeCardWidth(
-      constraints.maxWidth,
+      math.max(
+        0,
+        constraints.maxWidth - MinimalistRailInsets.of(context).horizontal,
+      ),
       landscape: widget.landscape,
       maxStillHeight: _stillBudget(
         context,
@@ -328,6 +333,12 @@ class _MinimalistEpisodesSectionState extends State<MinimalistEpisodesSection> {
       if (_showDescriptions(context, described, showTabs)) return described;
     }
     return width(description: false);
+  }
+
+  /// The page's side room, kept inside the rail so it scrolls to the edges.
+  EdgeInsets _railPadding(BuildContext context) {
+    final insets = MinimalistRailInsets.of(context);
+    return EdgeInsets.only(left: insets.left, right: insets.right);
   }
 
   /// The show's seasons in the episodes' place, each card asking Seerr for
@@ -358,6 +369,7 @@ class _MinimalistEpisodesSectionState extends State<MinimalistEpisodesSection> {
                 landscape: widget.landscape,
               ),
               height: railHeight,
+              padding: _railPadding(context),
               controller: _railController,
               focusNode: widget.episodesFocusNode,
               onLeftEdge: widget.onLeftEdge,
@@ -474,22 +486,25 @@ class _MinimalistEpisodesSectionState extends State<MinimalistEpisodesSection> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (showTabs) ...[
-              SlidingPillTabs(
-                key: const ValueKey('minimalist-season-tabs'),
-                labels: [for (final n in seasons) _seasonLabel(l10n, n)],
-                selectedIndex: selected == null ? 0 : seasons.indexOf(selected),
-                onChanged: (index) => _selectSeason(seasons[index]),
-                onSelectCurrent: () => openSeasonPage(context, _vm, selected),
-                focusNode: tabsNode,
-                onExitLeft: widget.onLeftEdge,
-                onExitRight: widget.onRightEdge,
-                onVerticalNavigation: (isUp) {
-                  if (!isUp) {
-                    _railKey.currentState?.requestFocusFromMemory();
-                    return true;
-                  }
-                  return widget.onVerticalNavigation?.call(true) ?? false;
-                },
+              Padding(
+                padding: _railPadding(context),
+                child: SlidingPillTabs(
+                  key: const ValueKey('minimalist-season-tabs'),
+                  labels: [for (final n in seasons) _seasonLabel(l10n, n)],
+                  selectedIndex: selected == null ? 0 : seasons.indexOf(selected),
+                  onChanged: (index) => _selectSeason(seasons[index]),
+                  onSelectCurrent: () => openSeasonPage(context, _vm, selected),
+                  focusNode: tabsNode,
+                  onExitLeft: widget.onLeftEdge,
+                  onExitRight: widget.onRightEdge,
+                  onVerticalNavigation: (isUp) {
+                    if (!isUp) {
+                      _railKey.currentState?.requestFocusFromMemory();
+                      return true;
+                    }
+                    return widget.onVerticalNavigation?.call(true) ?? false;
+                  },
+                ),
               ),
               const SizedBox(height: _kTabsToRail),
             ],
@@ -508,6 +523,7 @@ class _MinimalistEpisodesSectionState extends State<MinimalistEpisodesSection> {
                     landscape: widget.landscape,
                   ),
                   height: railHeight,
+                  padding: _railPadding(context),
                   controller: _railController,
                   focusNode: tabsLead ? null : widget.episodesFocusNode,
                   // Once the viewer is in the rail, a late next up leaves it
