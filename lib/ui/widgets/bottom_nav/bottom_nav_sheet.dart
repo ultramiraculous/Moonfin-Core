@@ -26,9 +26,11 @@ Future<void> showBottomNavSheet({
     builder: (sheetContext) {
       final media = MediaQuery.of(sheetContext);
       final attached = style == BottomNavbarStyle.strip;
+      final padding = media.padding;
       final side = attached
           ? 0.0
-          : BottomNavMetrics.floatingInset + media.padding.left;
+          : BottomNavMetrics.floatingInset +
+                (padding.left > padding.right ? padding.left : padding.right);
       final maxHeight = media.size.height - media.padding.top - 24;
       final card = ConstrainedBox(
         constraints: BoxConstraints(
@@ -45,18 +47,39 @@ Future<void> showBottomNavSheet({
             padding: EdgeInsets.only(
               bottom: attached ? media.padding.bottom : 0,
             ),
-            child: builder(sheetContext),
+            // A floating card already sits clear of the screen's sides.
+            child: attached
+                ? builder(sheetContext)
+                : MediaQuery.removePadding(
+                    context: sheetContext,
+                    removeLeft: true,
+                    removeRight: true,
+                    child: Builder(builder: builder),
+                  ),
           ),
         ),
       );
-      return Padding(
-        padding: EdgeInsets.fromLTRB(
-          side,
-          0,
-          side,
-          attached ? 0 : barHeight + BottomNavMetrics.capsulePlayerGap,
-        ),
-        child: Center(heightFactor: 1, child: card),
+      // The room around a floating card belongs to the sheet rather than the
+      // barrier behind it, so a tap there closes the sheet too.
+      return Stack(
+        children: [
+          if (!attached)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => Navigator.of(sheetContext).maybePop(),
+              ),
+            ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              side,
+              0,
+              side,
+              attached ? 0 : barHeight + BottomNavMetrics.capsulePlayerGap,
+            ),
+            child: Center(heightFactor: 1, child: card),
+          ),
+        ],
       );
     },
   );
