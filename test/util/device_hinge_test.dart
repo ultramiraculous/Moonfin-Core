@@ -251,4 +251,27 @@ void main() {
     );
     expect(slot, isNull);
   });
+
+  testWidgets('a widget reading the hinge rebuilds when it changes', (
+    tester,
+  ) async {
+    addTearDown(() => DeviceHinge.debugStatus = HingeStatus.unknown);
+    await tester.pumpWidget(
+      DeviceHingeScope(
+        child: MediaQuery(
+          data: const MediaQueryData(size: Size(400, 800)),
+          child: Builder(
+            builder: (context) => Text(
+              DeviceHinge.isLaptopPosture(context) ? 'laptop' : 'flat',
+              textDirection: TextDirection.ltr,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('flat'), findsOneWidget);
+    DeviceHinge.debugStatus = HingeStatus.partiallyOpen;
+    await tester.pump();
+    expect(find.text('laptop'), findsOneWidget);
+  });
 }
