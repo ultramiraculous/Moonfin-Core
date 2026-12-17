@@ -146,7 +146,10 @@ Future<T?> showFocusRestoringDialog<T>({
         }
         return KeyEventResult.ignored;
       },
-      child: Builder(builder: builder),
+      // The Cupertino route showAdaptiveDialog uses on iOS has no safe area.
+      child: useSafeArea
+          ? SafeArea(child: Builder(builder: builder))
+          : Builder(builder: builder),
     ),
     barrierDismissible: barrierDismissible,
     barrierColor: barrierColor,
