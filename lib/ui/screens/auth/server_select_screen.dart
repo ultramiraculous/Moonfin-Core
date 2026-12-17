@@ -554,7 +554,11 @@ class _ServerSelectScreenState extends State<ServerSelectScreen> {
     return LoginScaffold(
       header: Padding(
         padding: const EdgeInsets.only(bottom: 24),
-        child: Image.asset('assets/images/logo_and_text.png', height: 80),
+        child: Image.asset(
+          'assets/images/logo_and_text.png',
+          key: _logoKey,
+          height: 80,
+        ),
       ),
       footer: Padding(
         padding: const EdgeInsets.only(top: 16),
@@ -788,7 +792,14 @@ class _ServerSelectScreenState extends State<ServerSelectScreen> {
   }
 
   bool _isAddDialogOpen = false;
+  final _logoKey = GlobalKey();
   VoidCallback? _diagnosticsAfterDialog;
+
+  double? _logoBottom() {
+    final box = _logoKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return null;
+    return box.localToGlobal(Offset(0, box.size.height)).dy;
+  }
 
   Future<void> _showAddServerDialog() async {
     if (_isAddDialogOpen) return;
@@ -805,6 +816,7 @@ class _ServerSelectScreenState extends State<ServerSelectScreen> {
         context: context,
         controller: _addressController,
         serverRepo: _serverRepo,
+        below: _logoBottom(),
       );
     } finally {
       _isAddDialogOpen = false;
