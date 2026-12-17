@@ -80,7 +80,8 @@ class DeviceHinge {
   /// Where top bar items go in the status bar band, or null with no room.
   static ValueListenable<Rect?> get topBar => _topBar;
 
-  static final Listenable _barChanges = Listenable.merge([
+  static final Listenable _changes = Listenable.merge([
+    _status,
     _verticalBar,
     _topBar,
   ]);
@@ -196,17 +197,24 @@ class DeviceHinge {
     _status.value = _statusByName[name] ?? HingeStatus.unknown;
   }
 
+  /// The hinge status. Rebuilds the caller when it changes, below a
+  /// [DeviceHingeScope].
+  static HingeStatus statusOf(BuildContext context) {
+    context.dependOnInheritedWidgetOfExactType<DeviceHingeScope>();
+    return _status.value;
+  }
+
   /// Whether the phone stands half open like a laptop: the upper half is the
-  /// screen and the lower half lies flat under the hands. A [State] that asks
-  /// mixes in [HingeAware] to rebuild when the answer changes.
+  /// screen and the lower half lies flat under the hands. Rebuilds the caller
+  /// when the answer may change, below a [DeviceHingeScope].
   static bool isLaptopPosture(BuildContext context) =>
       laptopFoldY(context) != null;
 
   /// How far down the screen the fold runs while the phone stands half open
   /// like a laptop, and null otherwise. The fold crosses the middle of the
-  /// upright screen.
+  /// upright screen. Rebuilds the caller like [isLaptopPosture].
   static double? laptopFoldY(BuildContext context) {
-    if (_status.value != HingeStatus.partiallyOpen) return null;
+    if (statusOf(context) != HingeStatus.partiallyOpen) return null;
     final size = MediaQuery.sizeOf(context);
     return size.height > size.width ? size.height / 2 : null;
   }
@@ -261,10 +269,11 @@ mixin HingeAware<T extends StatefulWidget> on State<T> {
   }
 }
 
-/// Rebuilds the widgets below it that read a bar slot when the bars change.
+/// Rebuilds the widgets below it that read the hinge or a bar slot when
+/// either changes.
 class DeviceHingeScope extends InheritedNotifier<Listenable> {
   DeviceHingeScope({super.key, required super.child})
-    : super(notifier: DeviceHinge._barChanges);
+    : super(notifier: DeviceHinge._changes);
 }
 
 /// Keeps screens below it, such as a scaled-down preview, out of the bars.
