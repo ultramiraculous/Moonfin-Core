@@ -190,6 +190,7 @@ private final class PreviewPlayer: NSObject, FlutterTexture, PreviewBackend {
         let player = AVPlayer(playerItem: item)
         player.volume = max(0, min(1, volume / 100.0))
         player.isMuted = volume <= 0
+        if volume > 0 { PreviewPlayer.prepareAudibleSession() }
         player.actionAtItemEnd = .pause
         player.preventsDisplaySleepDuringVideoPlayback = false
         if let audioLanguage, !audioLanguage.isEmpty {
@@ -377,8 +378,23 @@ private final class PreviewPlayer: NSObject, FlutterTexture, PreviewBackend {
     }
 
     func setVolume(_ volume: Float) {
+        if volume > 0 { PreviewPlayer.prepareAudibleSession() }
         player?.volume = max(0, min(1, volume / 100.0))
         player?.isMuted = volume <= 0
+    }
+
+    /// iOS starts apps in the Solo Ambient category, which the Ring/Silent switch mutes.
+    /// Muted previews keep it so they don't interrupt other audio.
+    private static func prepareAudibleSession() {
+        #if os(iOS)
+            let session = AVAudioSession.sharedInstance()
+            do {
+                if session.category != .playback {
+                    try session.setCategory(.playback, mode: .moviePlayback)
+                }
+                try session.setActive(true)
+            } catch {}
+        #endif
     }
 
     func teardown() {
