@@ -74,7 +74,9 @@ class MinimalistLandscapeLayout extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              ConstrainedBox(constraints: measure, child: branding),
+              Flexible(
+                child: ConstrainedBox(constraints: measure, child: branding),
+              ),
               if (ratings != null) ...[
                 SizedBox(height: short ? 10 : 14),
                 ratings!,

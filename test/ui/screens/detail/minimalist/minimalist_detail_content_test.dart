@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,6 +29,7 @@ import 'package:moonfin/data/models/aggregated_item.dart';
 import 'package:moonfin/ui/widgets/focus/hub_focus_memory.dart';
 import 'package:moonfin/ui/widgets/focus/locked_focus_row.dart';
 import 'package:moonfin/ui/widgets/logo_view.dart';
+import 'package:moonfin/ui/widgets/offline_aware_image.dart';
 import 'package:moonfin/ui/widgets/rating_display.dart';
 import 'package:moonfin/ui/widgets/sliding_pill_tabs.dart';
 import 'package:moonfin/ui/theme/app_theme.dart';
@@ -954,6 +956,71 @@ void main() {
         );
       }
     });
+  }
+
+  for (final entry in tvCanvases.entries) {
+    for (final logo in [true, false]) {
+      testWidgets(
+        'a two-line episode name fits under the '
+        '${logo ? 'logo' : 'show title'} on ${entry.key}',
+        (tester) async {
+          final image = (await tester.runAsync(
+            () => createTestImage(width: 700, height: 330),
+          ))!;
+          const seriesName = 'A show title that wraps';
+          final cache = PaintingBinding.instance.imageCache;
+          cache.clear();
+          cache.clearLiveImages();
+          addTearDown(cache.clear);
+          cache.putIfAbsent(
+            offlineAwareImageProvider('http://test-server/logo'),
+            () => OneFrameImageStreamCompleter(
+              SynchronousFuture(ImageInfo(image: image)),
+            ),
+          );
+
+          Future<double> markHeight(String name) async {
+            seriesWithSeasons(3);
+            final data = itemData('Episode')
+              ..['Name'] = name
+              ..['SeriesName'] = seriesName
+              ..['SeriesId'] = 'series-1'
+              ..['ParentIndexNumber'] = 1
+              ..['CommunityRating'] = 6.4
+              ..['ImageTags'] = {'Primary': 'still-tag'};
+            if (logo) data['ParentLogoImageTag'] = 'logo-tag';
+            await pumpContent(
+              tester,
+              viewModel('Episode', data: data),
+              size: entry.value,
+            );
+            await tester.pump(const Duration(milliseconds: 500));
+
+            expect(tester.takeException(), isNull, reason: name);
+            expect(
+              tester
+                  .getRect(find.byKey(const ValueKey('minimalist-actions')))
+                  .bottom,
+              lessThan(tester.getRect(find.byType(SlidingPillTabs)).top),
+              reason: name,
+            );
+            final mark = logo
+                ? find.byType(LogoView)
+                : find.ancestor(
+                    of: find.text(seriesName),
+                    matching: find.byType(FittedBox),
+                  );
+            return tester.getSize(mark).height;
+          }
+
+          final oneLine = await markHeight('Pilot');
+          final twoLines = await markHeight('A long episode name ' * 4);
+          expect(twoLines, greaterThan(0));
+          expect(twoLines, lessThanOrEqualTo(oneLine));
+          if (logo) expect(twoLines, lessThan(oneLine));
+        },
+      );
+    }
   }
 
   testWidgets('a small canvas gets more than three cards', (tester) async {
