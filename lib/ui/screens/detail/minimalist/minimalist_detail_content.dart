@@ -179,6 +179,9 @@ class _MinimalistDetailContentState extends State<MinimalistDetailContent> {
   /// On an episode the logo names the show and the episode's own name sits
   /// under it, so the artwork still says what you're in while the line below
   /// says which part of it.
+  ///
+  /// The logo or title takes the height the lines under it leave, so it's what
+  /// shrinks when they wrap.
   Widget _buildBranding(
     BuildContext context,
     AggregatedItem item,
@@ -230,13 +233,15 @@ class _MinimalistDetailContentState extends State<MinimalistDetailContent> {
         maxHeight: maxHeight,
       );
     } else {
-      showMark = Text(
-        isEpisodeOrSeason
-            ? (item.seriesName ?? item.name)
-            : detailHeading(widget.prefs, item),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: _titleStyle(landscape),
+      showMark = _ShrinkToHeight(
+        child: Text(
+          isEpisodeOrSeason
+              ? (item.seriesName ?? item.name)
+              : detailHeading(widget.prefs, item),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: _titleStyle(landscape),
+        ),
       );
     }
 
@@ -246,7 +251,7 @@ class _MinimalistDetailContentState extends State<MinimalistDetailContent> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          showMark,
+          Flexible(child: showMark),
           if (origSubtitle != null) ...[
             const SizedBox(height: 6),
             OriginalTitleSubtitle(
@@ -270,7 +275,7 @@ class _MinimalistDetailContentState extends State<MinimalistDetailContent> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        showMark,
+        Flexible(child: showMark),
         SizedBox(height: landscape ? 14 : 10),
         Text(
           item.name,
@@ -598,6 +603,28 @@ class _MinimalistDetailContentState extends State<MinimalistDetailContent> {
         }
         return false;
       },
+    );
+  }
+}
+
+/// Wraps [child] at the width it's given, then scales it down to fit the
+/// height.
+class _ShrinkToHeight extends StatelessWidget {
+  const _ShrinkToHeight({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.bottomLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+          child: child,
+        ),
+      ),
     );
   }
 }

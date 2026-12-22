@@ -11,10 +11,9 @@ import 'widgets/minimalist_rail_insets.dart';
 class MinimalistLandscapeLayout extends StatelessWidget {
   /// The share of the column the episodes may take.
   ///
-  /// The title and the buttons are the fixed part and the rail is what gives,
-  /// so the rail gets a ceiling rather than what it likes. Without one it
-  /// grows past the room below and the title block, which sits in an [Align]
-  /// that doesn't clip, paints straight over the season tabs.
+  /// Without a ceiling the rail grows past the room below, and the title
+  /// block, which sits in an [Align] that doesn't clip, paints straight over
+  /// the season tabs. Above the rail, the logo or title gives way to the rest.
   static const double _kEpisodesShare = 0.46;
 
   /// Below this the designed gaps are a real share of the screen, so they
@@ -82,7 +81,9 @@ class MinimalistLandscapeLayout extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              ConstrainedBox(constraints: measure, child: branding),
+              Flexible(
+                child: ConstrainedBox(constraints: measure, child: branding),
+              ),
               if (ratings != null) ...[
                 SizedBox(height: short ? 10 : 14),
                 ratings!,
