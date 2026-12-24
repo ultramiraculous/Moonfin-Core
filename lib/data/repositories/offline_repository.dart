@@ -57,6 +57,51 @@ class OfflineRepository {
     ));
   }
 
+  /// [updateDownloadStatus] for a download still being made. A finished copy
+  /// of the item keeps its row as it is.
+  Future<void> updateUnfinishedDownload(
+    String itemId,
+    int status, {
+    double? progress,
+    String? error,
+  }) async {
+    await (_db.update(_db.downloadedItems)..where(
+          (t) => t.itemId.equals(itemId) & t.downloadStatus.equals(2).not(),
+        ))
+        .write(
+          DownloadedItemsCompanion(
+            downloadStatus: Value(status),
+            downloadProgress: Value.absentIfNull(progress),
+            errorMessage: Value(error),
+          ),
+        );
+  }
+
+  /// Points the item's row at its finished file and takes the download off
+  /// the queue. [replacement] holds what else changes when the file takes
+  /// over from an earlier copy.
+  Future<void> completeDownload(
+    String itemId, {
+    required String path,
+    required int fileSize,
+    DownloadedItemsCompanion replacement = const DownloadedItemsCompanion(),
+  }) => _db.transaction(() async {
+    await (_db.update(
+      _db.downloadedItems,
+    )..where((t) => t.itemId.equals(itemId))).write(
+      replacement.copyWith(
+        localFilePath: Value(path),
+        fileSizeBytes: Value(fileSize),
+        downloadStatus: const Value(2),
+        errorMessage: const Value(null),
+        downloadedAt: Value(DateTime.now()),
+      ),
+    );
+    await (_db.delete(
+      _db.queuedDownloads,
+    )..where((t) => _startedEntry(t, itemId))).go();
+  });
+
   Future<void> setLocalFilePath(String itemId, String path, {int? fileSize}) async {
     await (_db.update(_db.downloadedItems)
           ..where((t) => t.itemId.equals(itemId)))
@@ -358,6 +403,7 @@ class OfflineRepository {
     required String itemId,
     required QueuedDownloadStatus status,
     String? error,
+    String? metadataJson,
   }) async {
     await (_db.update(_db.queuedDownloads)..where(
           (t) =>
@@ -367,9 +413,41 @@ class OfflineRepository {
           QueuedDownloadsCompanion(
             status: Value(status),
             errorMessage: Value(error),
+            metadataJson: Value.absentIfNull(metadataJson),
           ),
         );
   }
+
+  Expression<bool> _startedEntry($QueuedDownloadsTable t, String itemId) =>
+      t.itemId.equals(itemId) &
+      t.status.equalsValue(QueuedDownloadStatus.started);
+
+  /// The queue entry behind a running transfer of [itemId], on any account.
+  Future<QueuedDownload?> getStartedDownload(String itemId) =>
+      (_db.select(_db.queuedDownloads)
+            ..where((t) => _startedEntry(t, itemId))
+            ..limit(1))
+          .getSingleOrNull();
+
+  Future<void> failStartedDownload(String itemId, String error) async {
+    await (_db.update(
+      _db.queuedDownloads,
+    )..where((t) => _startedEntry(t, itemId))).write(
+      QueuedDownloadsCompanion(
+        status: const Value(QueuedDownloadStatus.failed),
+        errorMessage: Value(error),
+      ),
+    );
+  }
+
+  /// Takes [itemIds] out of the queue on every account.
+  Future<void> deleteQueuedDownloads(Iterable<String> itemIds) => _db.batch((
+    batch,
+  ) {
+    for (final itemId in itemIds) {
+      batch.deleteWhere(_db.queuedDownloads, (t) => t.itemId.equals(itemId));
+    }
+  });
 
   Future<void> deleteQueuedDownload({
     required String serverId,
@@ -450,6 +528,14 @@ class OfflineRepository {
     await (_db.delete(_db.downloadedItems)
           ..where((t) => t.itemId.equals(itemId)))
         .go();
+  }
+
+  /// Deletes the item's row unless it holds a finished copy. Returns whether
+  /// the item is left with no download.
+  Future<bool> deleteUnfinishedItem(String itemId) async {
+    if (await isAvailableOffline(itemId)) return false;
+    await deleteItem(itemId);
+    return true;
   }
 
   Future<void> deleteSeriesItems(String seriesId) async {

@@ -38,11 +38,12 @@ class _Repo extends OfflineRepository {
   }) async => statuses[itemId] = status;
 
   @override
-  Future<void> setLocalFilePath(
-    String itemId,
-    String path, {
-    int? fileSize,
-  }) async {}
+  Future<void> completeDownload(
+    String itemId, {
+    required String path,
+    required int fileSize,
+    DownloadedItemsCompanion replacement = const DownloadedItemsCompanion(),
+  }) async => statuses[itemId] = 2;
 
   @override
   Future<void> setImagePaths(

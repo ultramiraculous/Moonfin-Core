@@ -437,6 +437,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// Items past the queue that have no downloads row yet.
   final Set<String> _preparing = {};
 
+  /// Running downloads by item, each done once it has cleaned up after itself.
+  final Map<String, Future<void>> _transfers = {};
+
   /// Holds a restored queue until the server can be reached.
   bool _queueHeld = false;
   ConnectivityService? _heldOn;
@@ -698,6 +701,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     String itemId,
     QueuedDownloadStatus status, {
     String? error,
+    String? metadataJson,
   }) => _writeQueue(
     () => _offlineRepo.updateQueuedDownload(
       serverId: _serverId,
@@ -705,6 +709,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       itemId: itemId,
       status: status,
       error: error,
+      metadataJson: metadataJson,
     ),
   );
 
@@ -760,15 +765,15 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         var error = row.errorMessage;
         if (row.status == QueuedDownloadStatus.started) {
           final saved = await _offlineRepo.getItem(row.itemId);
-          if (saved?.downloadStatus == 2) {
-            _removeFromSavedQueue(row.itemId);
-            continue;
-          }
-          if (saved?.downloadStatus != 3) {
+          // A finished copy here is the one a second download was to replace.
+          final replacing = saved?.downloadStatus == 2;
+          if (replacing
+              ? !DownloadQuality.fromName(row.qualityPreset).isTranscoded
+              : saved?.downloadStatus != 3) {
             waiting.add(row);
             continue;
           }
-          error = saved?.errorMessage;
+          error = replacing ? _interruptedTranscode : saved?.errorMessage;
           _updateSavedQueue(
             row.itemId,
             QueuedDownloadStatus.failed,
@@ -879,11 +884,20 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         final queued = _pendingDownloads.removeFirst();
         _pendingDownloadByItemId.remove(queued.item.id);
         _runningDownloadCount++;
-        unawaited(_runQueuedDownload(queued));
+        _trackTransfer(queued.item.id, _runQueuedDownload(queued));
       }
     } finally {
       _isDrainingDownloadQueue = false;
     }
+  }
+
+  void _trackTransfer(String itemId, Future<void> transfer) {
+    late final Future<void> tracked;
+    tracked = transfer.whenComplete(() {
+      if (identical(_transfers[itemId], tracked)) _transfers.remove(itemId);
+    });
+    _transfers[itemId] = tracked;
+    tracked.ignore();
   }
 
   Future<void> _runQueuedDownload(_QueuedDownload queued) async {
@@ -1950,10 +1964,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
               await _deleteFileArtifacts(savePath);
             } catch (_) {}
           }
-          await _offlineRepo.updateDownloadStatus(
+          await _failUnattended(
             itemId,
-            3,
-            error: friendlyDownloadFailure(update.exception?.description),
+            friendlyDownloadFailure(update.exception?.description),
           );
           await bgd.FileDownloader().database.deleteRecordWithId(
             update.task.taskId,
@@ -1972,6 +1985,55 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
   }
 
+  /// Records the failure of a transfer nothing in this process is waiting on.
+  Future<void> _failUnattended(String itemId, String error) async {
+    await _offlineRepo.updateUnfinishedDownload(itemId, 3, error: error);
+    await _offlineRepo.failStartedDownload(itemId, error);
+  }
+
+  /// Makes the file at [savePath] the item's download, then deletes the copy
+  /// it takes over from.
+  Future<void> _completeDownload(String itemId, String savePath) async {
+    final fileSize = await File(savePath).length();
+    final row = await _offlineRepo.getItem(itemId);
+    final replaced = row?.downloadStatus == 2 ? row : null;
+    final started = replaced == null
+        ? null
+        : await _offlineRepo.getStartedDownload(itemId);
+    await _offlineRepo.completeDownload(
+      itemId,
+      path: savePath,
+      fileSize: fileSize,
+      replacement: started == null
+          ? const DownloadedItemsCompanion()
+          : DownloadedItemsCompanion(
+              metadataJson: Value(_replacementMetadata(started, replaced!)),
+              qualityPreset: Value(started.qualityPreset),
+              downloadSource: Value(started.downloadSource),
+            ),
+    );
+    final oldPath = replaced?.localFilePath;
+    if (oldPath == null || oldPath == savePath) return;
+    try {
+      await _deleteFileArtifacts(oldPath);
+    } catch (e) {
+      ServerLog.downloads(
+        '$itemId old copy not deleted',
+        level: ServerLogLevel.warning,
+        error: e,
+      );
+    }
+  }
+
+  /// The new copy's details, with the watched state and rating the old one has
+  /// collected since the download started.
+  String _replacementMetadata(QueuedDownload started, DownloadedItem replaced) {
+    final metadata = jsonDecode(started.metadataJson) as Map<String, dynamic>;
+    final userData = replaced.parsedMetadata['UserData'];
+    if (userData != null) metadata['UserData'] = userData;
+    return jsonEncode(metadata);
+  }
+
   /// Validates a finished file on disk and flips its drift row to complete.
   /// Throws when validation fails.
   Future<void> _persistCompletedFile(
@@ -1981,26 +2043,18 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   ) async {
     final file = File(savePath);
     final row = await _offlineRepo.getItem(itemId);
-    final item = row == null
-        ? null
-        : AggregatedItem(
-            id: itemId,
-            serverId: row.serverId,
-            rawData: _offlineRepo.rowToRawData(row),
-          );
     await _validateDownloadedFile(
       file,
       quality,
       bytesReceived: 0,
-      runtime: item?.runtime,
+      runtime: row == null ? null : AggregatedItem.fromOffline(row).runtime,
     );
-    final finalSize = await file.length();
-    await _offlineRepo.setLocalFilePath(itemId, savePath, fileSize: finalSize);
-    await _offlineRepo.updateDownloadStatus(itemId, 2);
-    if (item == null) return;
+    await _completeDownload(itemId, savePath);
+    final completed = await _offlineRepo.getItem(itemId);
+    if (completed == null) return;
     unawaited(
       _runPostCompletionTasks(
-        item: item,
+        item: AggregatedItem.fromOffline(completed),
         savePath: savePath,
         dir: file.parent,
         fileName: file.uri.pathSegments.last,
@@ -2012,16 +2066,30 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// [_MediaDownloadContext] (app was killed or the service was replaced):
   /// validates the file and flips the drift row to complete.
   Future<void> _finalizeUnattendedDownload(String itemId, bgd.Task task) async {
+    String? savePath;
     try {
+      savePath = _savePathForTask(task) ?? await task.filePath();
       final row = await _offlineRepo.getItem(itemId);
-      if (row == null || row.downloadStatus == 2) return;
-      final savePath = _savePathForTask(task) ?? await task.filePath();
-      final quality = DownloadQuality.fromName(row.qualityPreset);
+      if (row == null) {
+        // Deleted while it was downloading.
+        await _deleteFileArtifacts(savePath);
+        return;
+      }
+      final started = await _offlineRepo.getStartedDownload(itemId);
+      if (row.downloadStatus == 2 && started == null) return;
+      final quality = DownloadQuality.fromName(
+        started?.qualityPreset ?? row.qualityPreset,
+      );
       await _persistCompletedFile(itemId, savePath, quality);
       _removeFromSavedQueue(itemId);
       notifyListeners();
     } catch (e) {
-      await _offlineRepo.updateDownloadStatus(itemId, 3, error: e.toString());
+      if (savePath != null) {
+        try {
+          await _deleteFileArtifacts(savePath);
+        } catch (_) {}
+      }
+      await _failUnattended(itemId, e.toString());
       notifyListeners();
     } finally {
       await bgd.FileDownloader().database.deleteRecordWithId(task.taskId);
@@ -2670,7 +2738,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     if (pending != null) return pending.completer.future;
 
     final active = _activeDownloads[item.id];
-    if (active != null && active.error == null) return Future.value();
+    if (active != null && active.isInFlight) return Future.value();
 
     final queued = _QueuedDownload(
       item,
@@ -2792,8 +2860,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     // starts, then hands the same token to whichever engine runs.
     final cancelToken = _cancelTokens[item.id] ??= CancelToken();
 
-    // Cancellation during preparation: no file or DB row exists yet, so
-    // dropping the queued placeholder is the entire cleanup.
+    // Cancellation during preparation: nothing of this download is on disk
+    // yet, so dropping the queued placeholder is the entire cleanup.
     bool preparationCancelled() {
       if (!cancelToken.isCancelled) return false;
       _activeDownloads.remove(item.id);
@@ -2887,7 +2955,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       }
       _reservedStorageBytes[item.id] = estimatedSize;
       final subFolder = _buildSubFolder(fullItem);
-      final fileName = _buildFileName(fullItem, quality);
+      final keptCopy = await _finishedCopy(item);
+      final fileName = _fileNameBeside(
+        keptCopy?.localFilePath,
+        _buildFileName(fullItem, quality),
+      );
       late final Directory dir;
       if (PlatformDetection.isAndroid && _storagePath.isUsingMediaStore) {
         savePath = await MediaStoreService.getDownloadPath(
@@ -2907,6 +2979,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         savePath,
       );
       if (preparationCancelled()) return;
+      if (_pluginEngineSupported) await _forgetEndedTasks(item.id);
       final metadata = await withMediaSegments(
         _client.itemsApi,
         item.id,
@@ -2951,28 +3024,37 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         transferQuality = DownloadQuality.original;
       }
 
-      await _offlineRepo.upsertItem(
-        DownloadedItemsCompanion(
-          itemId: Value(item.id),
-          serverId: Value(item.serverId),
-          type: Value(item.type ?? 'Unknown'),
-          name: Value(item.name),
-          metadataJson: Value(jsonEncode(metadata)),
-          downloadStatus: const Value(1),
-          qualityPreset: Value(quality.name),
-          downloadSource: Value(source.name),
-          seriesId: Value(item.seriesId),
-          seasonId: Value(item.seasonId),
-          seriesName: Value(item.seriesName),
-          seasonName: Value(fullItem.rawData['SeasonName'] as String?),
-          indexNumber: Value(item.indexNumber),
-          parentIndexNumber: Value(item.parentIndexNumber),
-          playbackPositionTicks: Value(fullItem.playbackPositionTicks ?? 0),
-        ),
-      );
+      if (keptCopy == null) {
+        await _offlineRepo.upsertItem(
+          DownloadedItemsCompanion(
+            itemId: Value(item.id),
+            serverId: Value(item.serverId),
+            type: Value(item.type ?? 'Unknown'),
+            name: Value(item.name),
+            metadataJson: Value(jsonEncode(metadata)),
+            downloadStatus: const Value(1),
+            qualityPreset: Value(quality.name),
+            downloadSource: Value(source.name),
+            seriesId: Value(item.seriesId),
+            seasonId: Value(item.seasonId),
+            seriesName: Value(item.seriesName),
+            seasonName: Value(fullItem.rawData['SeasonName'] as String?),
+            indexNumber: Value(item.indexNumber),
+            parentIndexNumber: Value(item.parentIndexNumber),
+            playbackPositionTicks: Value(fullItem.playbackPositionTicks ?? 0),
+          ),
+        );
+      }
       _preparing.remove(item.id);
       _transferring.add(_queueKey(item.id));
-      _updateSavedQueue(item.id, QueuedDownloadStatus.started);
+      // A finished copy keeps its row until the new file is in, so the new
+      // one's details wait in the queue.
+      _updateSavedQueue(
+        item.id,
+        QueuedDownloadStatus.started,
+        metadataJson: keptCopy == null ? null : jsonEncode(metadata),
+      );
+      await _queueWrites;
 
       _downloadStartTimes[item.id] = DateTime.now();
 
@@ -3095,7 +3177,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         _activeDownloads[item.id] = update;
         if (_shouldPersistProgress(item.id, progress)) {
           unawaited(
-            _offlineRepo.updateDownloadStatus(
+            _offlineRepo.updateUnfinishedDownload(
               item.id,
               1,
               progress: _storedProgress(progress),
@@ -3234,7 +3316,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         bytesReceived: bytesReceived,
         quality: quality,
       );
-      await _offlineRepo.updateDownloadStatus(item.id, 1, progress: 1.0);
+      await _offlineRepo.updateUnfinishedDownload(item.id, 1, progress: 1.0);
       notifyListeners();
       await _validateDownloadedFile(
         savedFile,
@@ -3254,13 +3336,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
       }
 
-      final finalSize = await File(savePath).length();
-      await _offlineRepo.setLocalFilePath(
-        item.id,
-        savePath,
-        fileSize: finalSize,
-      );
-      await _offlineRepo.updateDownloadStatus(item.id, 2);
+      await _completeDownload(item.id, savePath);
       if (serverTicket != null) {
         final ticket = serverTicket;
         unawaited(
@@ -3295,9 +3371,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         if (savePath != null) {
           await _deleteFileArtifacts(savePath);
         }
-        await _deleteItemImages(item.id, imageDir);
-        await _offlineRepo.deleteItem(item.id);
-        await _cleanupEpisodeContainers(item, imageDir);
+        if (await _offlineRepo.deleteUnfinishedItem(item.id)) {
+          await _deleteItemImages(item.id, imageDir);
+          await _cleanupEpisodeContainers(item, imageDir);
+        }
         await _notificationService.dismiss();
         if (serverTicket != null) _forgetOnServer([item.id]);
       } else {
@@ -3311,7 +3388,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           error: friendlyError,
           quality: quality,
         );
-        await _offlineRepo.updateDownloadStatus(
+        await _offlineRepo.updateUnfinishedDownload(
           item.id,
           3,
           error: friendlyError,
@@ -3332,7 +3409,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         error: friendlyError,
         quality: quality,
       );
-      await _offlineRepo.updateDownloadStatus(item.id, 3, error: friendlyError);
+      await _offlineRepo.updateUnfinishedDownload(
+        item.id,
+        3,
+        error: friendlyError,
+      );
       if (!pluginOwnsNotifications()) {
         await _notifyDownloadError(item.name, friendlyError);
       }
@@ -3352,7 +3433,11 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         error: friendlyError,
         quality: quality,
       );
-      await _offlineRepo.updateDownloadStatus(item.id, 3, error: friendlyError);
+      await _offlineRepo.updateUnfinishedDownload(
+        item.id,
+        3,
+        error: friendlyError,
+      );
       if (!pluginOwnsNotifications()) {
         await _notifyDownloadError(item.name, friendlyError);
       }
@@ -3379,6 +3464,47 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       _transcodeEtaSeconds.remove(item.id);
       notifyListeners();
     }
+  }
+
+  /// Deletes the plugin's records of earlier attempts at [itemId], so recovery
+  /// can't take one for the transfer about to start.
+  Future<void> _forgetEndedTasks(String itemId) async {
+    try {
+      final database = bgd.FileDownloader().database;
+      for (final record in await database.allRecords(
+        group: BackgroundDownloadCoordinator.mediaGroup,
+      )) {
+        if (record.status.isFinalState &&
+            _itemIdForTask(record.task) == itemId) {
+          await database.deleteRecordWithId(record.taskId);
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// The copy of [item] already on the device, when its file is still there.
+  Future<DownloadedItem?> _finishedCopy(AggregatedItem item) async {
+    final row = await _offlineRepo.getItem(item.id);
+    final path = row?.localFilePath;
+    if (row == null || row.downloadStatus != 2 || path == null) return null;
+    final sameServer =
+        row.serverId == item.serverId ||
+        isStoredServer(
+          row.serverId,
+          serverId: _serverId,
+          baseUrl: _client.baseUrl,
+        );
+    return sameServer && await File(path).exists() ? row : null;
+  }
+
+  /// [fileName], numbered when the copy at [keptPath] goes by the same name.
+  /// The extension doesn't count, as subtitle files are named without it.
+  String _fileNameBeside(String? keptPath, String fileName) {
+    final base = p.basenameWithoutExtension(fileName);
+    if (keptPath == null || p.basenameWithoutExtension(keptPath) != base) {
+      return fileName;
+    }
+    return '$base (2)${p.extension(fileName)}';
   }
 
   // Best effort reporting of a transcoded download as a server play session so
@@ -3675,24 +3801,76 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
 
   /// [deleteDownloadedFiles] for a download of [serverId], refused when this
   /// service talks to another server: a pass planned before a server switch
-  /// must not act on the new server's rows.
+  /// must not act on the new server's rows. An item being downloaded again is
+  /// left alone too.
   Future<bool> deleteServerDownload(
     AggregatedItem item, {
     required String serverId,
   }) async {
-    if (_serverId != serverId) return false;
+    if (_serverId != serverId || inFlightItemIds.contains(item.id)) {
+      return false;
+    }
     return deleteDownloadedFiles(item);
   }
 
-  Future<bool> _deleteDownloadedFiles(AggregatedItem item) async {
-    // Drop any finished (complete or errored) active entry so a fresh
-    // downloadItem call isn't blocked by stale in-memory state.
-    final active = _activeDownloads[item.id];
-    if (active != null && (active.isComplete || active.error != null)) {
-      _activeDownloads.remove(item.id);
-      _removeFromSavedQueue(item.id);
-    }
+  /// Cancels whatever [item] covers that is queued or transferring, and takes
+  /// it off the queue. Waits for running transfers to clean up, so none of
+  /// them writes a file back afterwards.
+  Future<void> _stopDownloadsOf(AggregatedItem item) async {
+    await _queueWrites;
+    final queued = await _offlineRepo.getQueuedDownloads(
+      serverId: _serverId,
+      userId: _userId,
+    );
+    final ids = {
+      item.id,
+      ...await _downloadedItemIdsUnder(item),
+      for (final entry in queued.map(_QueuedDownload.fromRow))
+        if (switch (item.type) {
+          'Series' => entry.item.seriesId == item.id,
+          'Season' => entry.item.seasonId == item.id,
+          _ => false,
+        })
+          entry.item.id,
+    };
+    // One still being prepared has written nothing, and stops by itself.
+    final running = [
+      for (final id in ids)
+        if (!_preparing.contains(id)) ?_transfers[id],
+    ];
+    _cancelInFlight(ids);
+    if (_pluginEngineSupported) await _cancelUnattendedTasks(ids);
+    await Future.wait(running)
+        .timeout(const Duration(seconds: 10))
+        .then((_) {}, onError: (_) {});
+    _activeDownloads.removeWhere(
+      (id, progress) => ids.contains(id) && !progress.isInFlight,
+    );
+    await _queueWrites;
+    await _offlineRepo.deleteQueuedDownloads(ids);
+  }
+
+  /// Cancels the native transfers of [itemIds] this instance isn't following.
+  Future<void> _cancelUnattendedTasks(Set<String> itemIds) async {
     try {
+      final downloader = bgd.FileDownloader();
+      final records = await downloader.database.allRecords(
+        group: BackgroundDownloadCoordinator.mediaGroup,
+      );
+      for (final task in records.map((record) => record.task)) {
+        final itemId = _itemIdForTask(task);
+        if (!itemIds.contains(itemId) || _pluginContexts.containsKey(itemId)) {
+          continue;
+        }
+        await downloader.cancelTaskWithId(task.taskId);
+        await downloader.database.deleteRecordWithId(task.taskId);
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _deleteDownloadedFiles(AggregatedItem item) async {
+    try {
+      await _stopDownloadsOf(item);
       final downloadsDir = await _storagePath.getOfflineRoot();
       final subFolder = _buildSubFolder(item);
       final targetDir = Directory('${downloadsDir.path}/$subFolder');
@@ -4295,9 +4473,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   void cancelBatch(String ownerId) {
     final ids = _batchItemsByOwner[ownerId];
     if (ids == null) return;
+    _cancelInFlight(ids);
+  }
+
+  void _cancelInFlight(Iterable<String> itemIds) {
     final queued = <String>[];
     final running = <String>[];
-    for (final id in ids) {
+    for (final id in itemIds) {
       final progress = _activeDownloads[id];
       if (progress == null || !progress.isInFlight) continue;
       (progress.isQueued ? queued : running).add(id);
@@ -4423,6 +4605,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         final records = await bgd.FileDownloader().database.allRecords(
           group: BackgroundDownloadCoordinator.mediaGroup,
         );
+        // An item can have a record per attempt, and the latest one counts.
+        records.sort(
+          (a, b) => a.task.creationTime.compareTo(b.task.creationTime),
+        );
         pluginRecords = {
           for (final record in records)
             if (_itemIdForTask(record.task) != null)
@@ -4475,6 +4661,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
               error: 'File missing from disk',
             );
           }
+        }
+        final record = pluginRecords[item.itemId];
+        if (record == null) continue;
+        final started = await _offlineRepo.getStartedDownload(item.itemId);
+        if (started != null) {
+          await _recoverFromTaskRecord(item, record, replacement: started);
         }
       }
     }
@@ -4546,11 +4738,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
 
   /// Resolves an in-progress drift row against its native task record.
   /// Returns true when the record fully determined the outcome, or false to
-  /// fall through to the interrupted-download handling.
+  /// fall through to the interrupted-download handling. [replacement] is the
+  /// queue entry when the record is for a new copy of a finished download.
   Future<bool> _recoverFromTaskRecord(
     DownloadedItem row,
-    bgd.TaskRecord record,
-  ) async {
+    bgd.TaskRecord record, {
+    QueuedDownload? replacement,
+  }) async {
     ServerLog.downloads(
       '${row.itemId} left ${record.status.name} by the last run',
     );
@@ -4562,7 +4756,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       case bgd.TaskStatus.running:
       case bgd.TaskStatus.paused:
       case bgd.TaskStatus.waitingToRetry:
-        _adoptRunningTask(row, record);
+        _adoptRunningTask(row, record, replacement);
         return true;
       case bgd.TaskStatus.failed:
       case bgd.TaskStatus.notFound:
@@ -4572,10 +4766,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
             await _deleteFileArtifacts(savePath);
           } catch (_) {}
         }
-        await _offlineRepo.updateDownloadStatus(
+        await _failUnattended(
           row.itemId,
-          3,
-          error: friendlyDownloadFailure(record.exception?.description),
+          friendlyDownloadFailure(record.exception?.description),
         );
         await bgd.FileDownloader().database.deleteRecordWithId(
           record.task.taskId,
@@ -4615,7 +4808,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       await bgd.FileDownloader().database.deleteRecordWithId(
         record.task.taskId,
       );
-      await _offlineRepo.updateDownloadStatus(entry.key, 3, error: refusal);
+      await _failUnattended(entry.key, refusal);
       final label = record.task.displayName;
       _emitError('$label: $refusal');
       unawaited(_notifyDownloadError(label, refusal));
@@ -4627,8 +4820,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// Re-attaches in-memory state to a native task that is still alive
   /// (running, enqueued, or rescheduled by the plugin at startup), so its
   /// progress shows in the UI and its completion is finalized.
-  void _adoptRunningTask(DownloadedItem row, bgd.TaskRecord record) {
-    _sources[row.itemId] = DownloadSource.fromName(row.downloadSource);
+  void _adoptRunningTask(
+    DownloadedItem row,
+    bgd.TaskRecord record,
+    QueuedDownload? replacement,
+  ) {
+    _sources[row.itemId] = DownloadSource.fromName(
+      replacement?.downloadSource ?? row.downloadSource,
+    );
     final itemId = row.itemId;
     if (_pluginContexts.containsKey(itemId)) return;
     final savePath = _savePathForTask(record.task);
@@ -4637,7 +4836,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       // completion is handled by _handleUnattendedTaskUpdate instead.
       return;
     }
-    final quality = DownloadQuality.fromName(row.qualityPreset);
+    final quality = DownloadQuality.fromName(
+      replacement?.qualityPreset ?? row.qualityPreset,
+    );
     final fileName = p.basename(savePath);
 
     final ctx = _MediaDownloadContext(
@@ -4673,7 +4874,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         _activeDownloads[itemId] = update;
         if (_shouldPersistProgress(itemId, progress)) {
           unawaited(
-            _offlineRepo.updateDownloadStatus(
+            _offlineRepo.updateUnfinishedDownload(
               itemId,
               1,
               progress: _storedProgress(progress),
@@ -4703,7 +4904,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     );
     notifyListeners();
 
-    ctx.completer.future
+    final transfer = ctx.completer.future
         .then((_) async {
           _pluginContexts.remove(itemId);
           _cancelTokens.remove(itemId);
@@ -4720,7 +4921,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
             try {
               await _deleteFileArtifacts(savePath);
             } catch (_) {}
-            await _offlineRepo.updateDownloadStatus(
+            await _offlineRepo.updateUnfinishedDownload(
               itemId,
               3,
               error: e.toString(),
@@ -4753,14 +4954,18 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           if (cancelled && !(cutOff && quality.isTranscoded)) {
             _activeDownloads.remove(itemId);
             if (cutOff && await retryDownload(itemId)) return;
-            await _offlineRepo.deleteItem(itemId);
+            await _offlineRepo.deleteUnfinishedItem(itemId);
           } else {
             final message = cutOff
                 ? _interruptedTranscode
                 : e is DioException
                 ? _friendlyDioError(e)
                 : e.toString();
-            await _offlineRepo.updateDownloadStatus(itemId, 3, error: message);
+            await _offlineRepo.updateUnfinishedDownload(
+              itemId,
+              3,
+              error: message,
+            );
             _activeDownloads[itemId] = DownloadProgress(
               itemId: itemId,
               fileName: fileName,
@@ -4776,6 +4981,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           _runningDownloadCount--;
           _drainDownloadQueue();
         });
+    _trackTransfer(itemId, transfer);
   }
 
   /// Detaches app-lifetime listeners when this instance is replaced after a
