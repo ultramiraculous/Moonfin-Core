@@ -2013,6 +2013,710 @@ class AutoDownloadSubscriptionsCompanion
   }
 }
 
+class $QueuedDownloadsTable extends QueuedDownloads
+    with TableInfo<$QueuedDownloadsTable, QueuedDownload> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $QueuedDownloadsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _itemIdMeta = const VerificationMeta('itemId');
+  @override
+  late final GeneratedColumn<String> itemId = GeneratedColumn<String>(
+    'item_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _serverIdMeta = const VerificationMeta(
+    'serverId',
+  );
+  @override
+  late final GeneratedColumn<String> serverId = GeneratedColumn<String>(
+    'server_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _userIdMeta = const VerificationMeta('userId');
+  @override
+  late final GeneratedColumn<String> userId = GeneratedColumn<String>(
+    'user_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _metadataJsonMeta = const VerificationMeta(
+    'metadataJson',
+  );
+  @override
+  late final GeneratedColumn<String> metadataJson = GeneratedColumn<String>(
+    'metadata_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _qualityPresetMeta = const VerificationMeta(
+    'qualityPreset',
+  );
+  @override
+  late final GeneratedColumn<String> qualityPreset = GeneratedColumn<String>(
+    'quality_preset',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _downloadSourceMeta = const VerificationMeta(
+    'downloadSource',
+  );
+  @override
+  late final GeneratedColumn<String> downloadSource = GeneratedColumn<String>(
+    'download_source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _mediaSourceIdMeta = const VerificationMeta(
+    'mediaSourceId',
+  );
+  @override
+  late final GeneratedColumn<String> mediaSourceId = GeneratedColumn<String>(
+    'media_source_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _audioStreamIndexMeta = const VerificationMeta(
+    'audioStreamIndex',
+  );
+  @override
+  late final GeneratedColumn<int> audioStreamIndex = GeneratedColumn<int>(
+    'audio_stream_index',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _ownerIdMeta = const VerificationMeta(
+    'ownerId',
+  );
+  @override
+  late final GeneratedColumn<String> ownerId = GeneratedColumn<String>(
+    'owner_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumnWithTypeConverter<QueuedDownloadStatus, String>
+  status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  ).withConverter<QueuedDownloadStatus>($QueuedDownloadsTable.$converterstatus);
+  static const VerificationMeta _errorMessageMeta = const VerificationMeta(
+    'errorMessage',
+  );
+  @override
+  late final GeneratedColumn<String> errorMessage = GeneratedColumn<String>(
+    'error_message',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    itemId,
+    serverId,
+    userId,
+    metadataJson,
+    qualityPreset,
+    downloadSource,
+    mediaSourceId,
+    audioStreamIndex,
+    ownerId,
+    status,
+    errorMessage,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'queued_downloads';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<QueuedDownload> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('item_id')) {
+      context.handle(
+        _itemIdMeta,
+        itemId.isAcceptableOrUnknown(data['item_id']!, _itemIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_itemIdMeta);
+    }
+    if (data.containsKey('server_id')) {
+      context.handle(
+        _serverIdMeta,
+        serverId.isAcceptableOrUnknown(data['server_id']!, _serverIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_serverIdMeta);
+    }
+    if (data.containsKey('user_id')) {
+      context.handle(
+        _userIdMeta,
+        userId.isAcceptableOrUnknown(data['user_id']!, _userIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_userIdMeta);
+    }
+    if (data.containsKey('metadata_json')) {
+      context.handle(
+        _metadataJsonMeta,
+        metadataJson.isAcceptableOrUnknown(
+          data['metadata_json']!,
+          _metadataJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_metadataJsonMeta);
+    }
+    if (data.containsKey('quality_preset')) {
+      context.handle(
+        _qualityPresetMeta,
+        qualityPreset.isAcceptableOrUnknown(
+          data['quality_preset']!,
+          _qualityPresetMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_qualityPresetMeta);
+    }
+    if (data.containsKey('download_source')) {
+      context.handle(
+        _downloadSourceMeta,
+        downloadSource.isAcceptableOrUnknown(
+          data['download_source']!,
+          _downloadSourceMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_downloadSourceMeta);
+    }
+    if (data.containsKey('media_source_id')) {
+      context.handle(
+        _mediaSourceIdMeta,
+        mediaSourceId.isAcceptableOrUnknown(
+          data['media_source_id']!,
+          _mediaSourceIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('audio_stream_index')) {
+      context.handle(
+        _audioStreamIndexMeta,
+        audioStreamIndex.isAcceptableOrUnknown(
+          data['audio_stream_index']!,
+          _audioStreamIndexMeta,
+        ),
+      );
+    }
+    if (data.containsKey('owner_id')) {
+      context.handle(
+        _ownerIdMeta,
+        ownerId.isAcceptableOrUnknown(data['owner_id']!, _ownerIdMeta),
+      );
+    }
+    if (data.containsKey('error_message')) {
+      context.handle(
+        _errorMessageMeta,
+        errorMessage.isAcceptableOrUnknown(
+          data['error_message']!,
+          _errorMessageMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {itemId, serverId, userId};
+  @override
+  QueuedDownload map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return QueuedDownload(
+      itemId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}item_id'],
+      )!,
+      serverId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}server_id'],
+      )!,
+      userId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}user_id'],
+      )!,
+      metadataJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}metadata_json'],
+      )!,
+      qualityPreset: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}quality_preset'],
+      )!,
+      downloadSource: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}download_source'],
+      )!,
+      mediaSourceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}media_source_id'],
+      ),
+      audioStreamIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}audio_stream_index'],
+      ),
+      ownerId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner_id'],
+      ),
+      status: $QueuedDownloadsTable.$converterstatus.fromSql(
+        attachedDatabase.typeMapping.read(
+          DriftSqlType.string,
+          data['${effectivePrefix}status'],
+        )!,
+      ),
+      errorMessage: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}error_message'],
+      ),
+    );
+  }
+
+  @override
+  $QueuedDownloadsTable createAlias(String alias) {
+    return $QueuedDownloadsTable(attachedDatabase, alias);
+  }
+
+  static JsonTypeConverter2<QueuedDownloadStatus, String, String>
+  $converterstatus = const EnumNameConverter<QueuedDownloadStatus>(
+    QueuedDownloadStatus.values,
+  );
+}
+
+class QueuedDownload extends DataClass implements Insertable<QueuedDownload> {
+  final String itemId;
+  final String serverId;
+  final String userId;
+  final String metadataJson;
+  final String qualityPreset;
+  final String downloadSource;
+  final String? mediaSourceId;
+  final int? audioStreamIndex;
+
+  /// The series, season or collection page the download was started from.
+  final String? ownerId;
+  final QueuedDownloadStatus status;
+  final String? errorMessage;
+  const QueuedDownload({
+    required this.itemId,
+    required this.serverId,
+    required this.userId,
+    required this.metadataJson,
+    required this.qualityPreset,
+    required this.downloadSource,
+    this.mediaSourceId,
+    this.audioStreamIndex,
+    this.ownerId,
+    required this.status,
+    this.errorMessage,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['item_id'] = Variable<String>(itemId);
+    map['server_id'] = Variable<String>(serverId);
+    map['user_id'] = Variable<String>(userId);
+    map['metadata_json'] = Variable<String>(metadataJson);
+    map['quality_preset'] = Variable<String>(qualityPreset);
+    map['download_source'] = Variable<String>(downloadSource);
+    if (!nullToAbsent || mediaSourceId != null) {
+      map['media_source_id'] = Variable<String>(mediaSourceId);
+    }
+    if (!nullToAbsent || audioStreamIndex != null) {
+      map['audio_stream_index'] = Variable<int>(audioStreamIndex);
+    }
+    if (!nullToAbsent || ownerId != null) {
+      map['owner_id'] = Variable<String>(ownerId);
+    }
+    {
+      map['status'] = Variable<String>(
+        $QueuedDownloadsTable.$converterstatus.toSql(status),
+      );
+    }
+    if (!nullToAbsent || errorMessage != null) {
+      map['error_message'] = Variable<String>(errorMessage);
+    }
+    return map;
+  }
+
+  QueuedDownloadsCompanion toCompanion(bool nullToAbsent) {
+    return QueuedDownloadsCompanion(
+      itemId: Value(itemId),
+      serverId: Value(serverId),
+      userId: Value(userId),
+      metadataJson: Value(metadataJson),
+      qualityPreset: Value(qualityPreset),
+      downloadSource: Value(downloadSource),
+      mediaSourceId: mediaSourceId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(mediaSourceId),
+      audioStreamIndex: audioStreamIndex == null && nullToAbsent
+          ? const Value.absent()
+          : Value(audioStreamIndex),
+      ownerId: ownerId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ownerId),
+      status: Value(status),
+      errorMessage: errorMessage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(errorMessage),
+    );
+  }
+
+  factory QueuedDownload.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return QueuedDownload(
+      itemId: serializer.fromJson<String>(json['itemId']),
+      serverId: serializer.fromJson<String>(json['serverId']),
+      userId: serializer.fromJson<String>(json['userId']),
+      metadataJson: serializer.fromJson<String>(json['metadataJson']),
+      qualityPreset: serializer.fromJson<String>(json['qualityPreset']),
+      downloadSource: serializer.fromJson<String>(json['downloadSource']),
+      mediaSourceId: serializer.fromJson<String?>(json['mediaSourceId']),
+      audioStreamIndex: serializer.fromJson<int?>(json['audioStreamIndex']),
+      ownerId: serializer.fromJson<String?>(json['ownerId']),
+      status: $QueuedDownloadsTable.$converterstatus.fromJson(
+        serializer.fromJson<String>(json['status']),
+      ),
+      errorMessage: serializer.fromJson<String?>(json['errorMessage']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'itemId': serializer.toJson<String>(itemId),
+      'serverId': serializer.toJson<String>(serverId),
+      'userId': serializer.toJson<String>(userId),
+      'metadataJson': serializer.toJson<String>(metadataJson),
+      'qualityPreset': serializer.toJson<String>(qualityPreset),
+      'downloadSource': serializer.toJson<String>(downloadSource),
+      'mediaSourceId': serializer.toJson<String?>(mediaSourceId),
+      'audioStreamIndex': serializer.toJson<int?>(audioStreamIndex),
+      'ownerId': serializer.toJson<String?>(ownerId),
+      'status': serializer.toJson<String>(
+        $QueuedDownloadsTable.$converterstatus.toJson(status),
+      ),
+      'errorMessage': serializer.toJson<String?>(errorMessage),
+    };
+  }
+
+  QueuedDownload copyWith({
+    String? itemId,
+    String? serverId,
+    String? userId,
+    String? metadataJson,
+    String? qualityPreset,
+    String? downloadSource,
+    Value<String?> mediaSourceId = const Value.absent(),
+    Value<int?> audioStreamIndex = const Value.absent(),
+    Value<String?> ownerId = const Value.absent(),
+    QueuedDownloadStatus? status,
+    Value<String?> errorMessage = const Value.absent(),
+  }) => QueuedDownload(
+    itemId: itemId ?? this.itemId,
+    serverId: serverId ?? this.serverId,
+    userId: userId ?? this.userId,
+    metadataJson: metadataJson ?? this.metadataJson,
+    qualityPreset: qualityPreset ?? this.qualityPreset,
+    downloadSource: downloadSource ?? this.downloadSource,
+    mediaSourceId: mediaSourceId.present
+        ? mediaSourceId.value
+        : this.mediaSourceId,
+    audioStreamIndex: audioStreamIndex.present
+        ? audioStreamIndex.value
+        : this.audioStreamIndex,
+    ownerId: ownerId.present ? ownerId.value : this.ownerId,
+    status: status ?? this.status,
+    errorMessage: errorMessage.present ? errorMessage.value : this.errorMessage,
+  );
+  QueuedDownload copyWithCompanion(QueuedDownloadsCompanion data) {
+    return QueuedDownload(
+      itemId: data.itemId.present ? data.itemId.value : this.itemId,
+      serverId: data.serverId.present ? data.serverId.value : this.serverId,
+      userId: data.userId.present ? data.userId.value : this.userId,
+      metadataJson: data.metadataJson.present
+          ? data.metadataJson.value
+          : this.metadataJson,
+      qualityPreset: data.qualityPreset.present
+          ? data.qualityPreset.value
+          : this.qualityPreset,
+      downloadSource: data.downloadSource.present
+          ? data.downloadSource.value
+          : this.downloadSource,
+      mediaSourceId: data.mediaSourceId.present
+          ? data.mediaSourceId.value
+          : this.mediaSourceId,
+      audioStreamIndex: data.audioStreamIndex.present
+          ? data.audioStreamIndex.value
+          : this.audioStreamIndex,
+      ownerId: data.ownerId.present ? data.ownerId.value : this.ownerId,
+      status: data.status.present ? data.status.value : this.status,
+      errorMessage: data.errorMessage.present
+          ? data.errorMessage.value
+          : this.errorMessage,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('QueuedDownload(')
+          ..write('itemId: $itemId, ')
+          ..write('serverId: $serverId, ')
+          ..write('userId: $userId, ')
+          ..write('metadataJson: $metadataJson, ')
+          ..write('qualityPreset: $qualityPreset, ')
+          ..write('downloadSource: $downloadSource, ')
+          ..write('mediaSourceId: $mediaSourceId, ')
+          ..write('audioStreamIndex: $audioStreamIndex, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('status: $status, ')
+          ..write('errorMessage: $errorMessage')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    itemId,
+    serverId,
+    userId,
+    metadataJson,
+    qualityPreset,
+    downloadSource,
+    mediaSourceId,
+    audioStreamIndex,
+    ownerId,
+    status,
+    errorMessage,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is QueuedDownload &&
+          other.itemId == this.itemId &&
+          other.serverId == this.serverId &&
+          other.userId == this.userId &&
+          other.metadataJson == this.metadataJson &&
+          other.qualityPreset == this.qualityPreset &&
+          other.downloadSource == this.downloadSource &&
+          other.mediaSourceId == this.mediaSourceId &&
+          other.audioStreamIndex == this.audioStreamIndex &&
+          other.ownerId == this.ownerId &&
+          other.status == this.status &&
+          other.errorMessage == this.errorMessage);
+}
+
+class QueuedDownloadsCompanion extends UpdateCompanion<QueuedDownload> {
+  final Value<String> itemId;
+  final Value<String> serverId;
+  final Value<String> userId;
+  final Value<String> metadataJson;
+  final Value<String> qualityPreset;
+  final Value<String> downloadSource;
+  final Value<String?> mediaSourceId;
+  final Value<int?> audioStreamIndex;
+  final Value<String?> ownerId;
+  final Value<QueuedDownloadStatus> status;
+  final Value<String?> errorMessage;
+  final Value<int> rowid;
+  const QueuedDownloadsCompanion({
+    this.itemId = const Value.absent(),
+    this.serverId = const Value.absent(),
+    this.userId = const Value.absent(),
+    this.metadataJson = const Value.absent(),
+    this.qualityPreset = const Value.absent(),
+    this.downloadSource = const Value.absent(),
+    this.mediaSourceId = const Value.absent(),
+    this.audioStreamIndex = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    this.status = const Value.absent(),
+    this.errorMessage = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  QueuedDownloadsCompanion.insert({
+    required String itemId,
+    required String serverId,
+    required String userId,
+    required String metadataJson,
+    required String qualityPreset,
+    required String downloadSource,
+    this.mediaSourceId = const Value.absent(),
+    this.audioStreamIndex = const Value.absent(),
+    this.ownerId = const Value.absent(),
+    required QueuedDownloadStatus status,
+    this.errorMessage = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : itemId = Value(itemId),
+       serverId = Value(serverId),
+       userId = Value(userId),
+       metadataJson = Value(metadataJson),
+       qualityPreset = Value(qualityPreset),
+       downloadSource = Value(downloadSource),
+       status = Value(status);
+  static Insertable<QueuedDownload> custom({
+    Expression<String>? itemId,
+    Expression<String>? serverId,
+    Expression<String>? userId,
+    Expression<String>? metadataJson,
+    Expression<String>? qualityPreset,
+    Expression<String>? downloadSource,
+    Expression<String>? mediaSourceId,
+    Expression<int>? audioStreamIndex,
+    Expression<String>? ownerId,
+    Expression<String>? status,
+    Expression<String>? errorMessage,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (itemId != null) 'item_id': itemId,
+      if (serverId != null) 'server_id': serverId,
+      if (userId != null) 'user_id': userId,
+      if (metadataJson != null) 'metadata_json': metadataJson,
+      if (qualityPreset != null) 'quality_preset': qualityPreset,
+      if (downloadSource != null) 'download_source': downloadSource,
+      if (mediaSourceId != null) 'media_source_id': mediaSourceId,
+      if (audioStreamIndex != null) 'audio_stream_index': audioStreamIndex,
+      if (ownerId != null) 'owner_id': ownerId,
+      if (status != null) 'status': status,
+      if (errorMessage != null) 'error_message': errorMessage,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  QueuedDownloadsCompanion copyWith({
+    Value<String>? itemId,
+    Value<String>? serverId,
+    Value<String>? userId,
+    Value<String>? metadataJson,
+    Value<String>? qualityPreset,
+    Value<String>? downloadSource,
+    Value<String?>? mediaSourceId,
+    Value<int?>? audioStreamIndex,
+    Value<String?>? ownerId,
+    Value<QueuedDownloadStatus>? status,
+    Value<String?>? errorMessage,
+    Value<int>? rowid,
+  }) {
+    return QueuedDownloadsCompanion(
+      itemId: itemId ?? this.itemId,
+      serverId: serverId ?? this.serverId,
+      userId: userId ?? this.userId,
+      metadataJson: metadataJson ?? this.metadataJson,
+      qualityPreset: qualityPreset ?? this.qualityPreset,
+      downloadSource: downloadSource ?? this.downloadSource,
+      mediaSourceId: mediaSourceId ?? this.mediaSourceId,
+      audioStreamIndex: audioStreamIndex ?? this.audioStreamIndex,
+      ownerId: ownerId ?? this.ownerId,
+      status: status ?? this.status,
+      errorMessage: errorMessage ?? this.errorMessage,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (itemId.present) {
+      map['item_id'] = Variable<String>(itemId.value);
+    }
+    if (serverId.present) {
+      map['server_id'] = Variable<String>(serverId.value);
+    }
+    if (userId.present) {
+      map['user_id'] = Variable<String>(userId.value);
+    }
+    if (metadataJson.present) {
+      map['metadata_json'] = Variable<String>(metadataJson.value);
+    }
+    if (qualityPreset.present) {
+      map['quality_preset'] = Variable<String>(qualityPreset.value);
+    }
+    if (downloadSource.present) {
+      map['download_source'] = Variable<String>(downloadSource.value);
+    }
+    if (mediaSourceId.present) {
+      map['media_source_id'] = Variable<String>(mediaSourceId.value);
+    }
+    if (audioStreamIndex.present) {
+      map['audio_stream_index'] = Variable<int>(audioStreamIndex.value);
+    }
+    if (ownerId.present) {
+      map['owner_id'] = Variable<String>(ownerId.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(
+        $QueuedDownloadsTable.$converterstatus.toSql(status.value),
+      );
+    }
+    if (errorMessage.present) {
+      map['error_message'] = Variable<String>(errorMessage.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('QueuedDownloadsCompanion(')
+          ..write('itemId: $itemId, ')
+          ..write('serverId: $serverId, ')
+          ..write('userId: $userId, ')
+          ..write('metadataJson: $metadataJson, ')
+          ..write('qualityPreset: $qualityPreset, ')
+          ..write('downloadSource: $downloadSource, ')
+          ..write('mediaSourceId: $mediaSourceId, ')
+          ..write('audioStreamIndex: $audioStreamIndex, ')
+          ..write('ownerId: $ownerId, ')
+          ..write('status: $status, ')
+          ..write('errorMessage: $errorMessage, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$OfflineDatabase extends GeneratedDatabase {
   _$OfflineDatabase(QueryExecutor e) : super(e);
   $OfflineDatabaseManager get managers => $OfflineDatabaseManager(this);
@@ -2021,6 +2725,9 @@ abstract class _$OfflineDatabase extends GeneratedDatabase {
   );
   late final $AutoDownloadSubscriptionsTable autoDownloadSubscriptions =
       $AutoDownloadSubscriptionsTable(this);
+  late final $QueuedDownloadsTable queuedDownloads = $QueuedDownloadsTable(
+    this,
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -2028,6 +2735,7 @@ abstract class _$OfflineDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => [
     downloadedItems,
     autoDownloadSubscriptions,
+    queuedDownloads,
   ];
 }
 
@@ -2958,6 +3666,347 @@ typedef $$AutoDownloadSubscriptionsTableProcessedTableManager =
       AutoDownloadSubscription,
       PrefetchHooks Function()
     >;
+typedef $$QueuedDownloadsTableCreateCompanionBuilder =
+    QueuedDownloadsCompanion Function({
+      required String itemId,
+      required String serverId,
+      required String userId,
+      required String metadataJson,
+      required String qualityPreset,
+      required String downloadSource,
+      Value<String?> mediaSourceId,
+      Value<int?> audioStreamIndex,
+      Value<String?> ownerId,
+      required QueuedDownloadStatus status,
+      Value<String?> errorMessage,
+      Value<int> rowid,
+    });
+typedef $$QueuedDownloadsTableUpdateCompanionBuilder =
+    QueuedDownloadsCompanion Function({
+      Value<String> itemId,
+      Value<String> serverId,
+      Value<String> userId,
+      Value<String> metadataJson,
+      Value<String> qualityPreset,
+      Value<String> downloadSource,
+      Value<String?> mediaSourceId,
+      Value<int?> audioStreamIndex,
+      Value<String?> ownerId,
+      Value<QueuedDownloadStatus> status,
+      Value<String?> errorMessage,
+      Value<int> rowid,
+    });
+
+class $$QueuedDownloadsTableFilterComposer
+    extends Composer<_$OfflineDatabase, $QueuedDownloadsTable> {
+  $$QueuedDownloadsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get itemId => $composableBuilder(
+    column: $table.itemId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get serverId => $composableBuilder(
+    column: $table.serverId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get qualityPreset => $composableBuilder(
+    column: $table.qualityPreset,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get downloadSource => $composableBuilder(
+    column: $table.downloadSource,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mediaSourceId => $composableBuilder(
+    column: $table.mediaSourceId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get audioStreamIndex => $composableBuilder(
+    column: $table.audioStreamIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<
+    QueuedDownloadStatus,
+    QueuedDownloadStatus,
+    String
+  >
+  get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnWithTypeConverterFilters(column),
+  );
+
+  ColumnFilters<String> get errorMessage => $composableBuilder(
+    column: $table.errorMessage,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$QueuedDownloadsTableOrderingComposer
+    extends Composer<_$OfflineDatabase, $QueuedDownloadsTable> {
+  $$QueuedDownloadsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get itemId => $composableBuilder(
+    column: $table.itemId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get serverId => $composableBuilder(
+    column: $table.serverId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get userId => $composableBuilder(
+    column: $table.userId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get qualityPreset => $composableBuilder(
+    column: $table.qualityPreset,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get downloadSource => $composableBuilder(
+    column: $table.downloadSource,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mediaSourceId => $composableBuilder(
+    column: $table.mediaSourceId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get audioStreamIndex => $composableBuilder(
+    column: $table.audioStreamIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ownerId => $composableBuilder(
+    column: $table.ownerId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get errorMessage => $composableBuilder(
+    column: $table.errorMessage,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$QueuedDownloadsTableAnnotationComposer
+    extends Composer<_$OfflineDatabase, $QueuedDownloadsTable> {
+  $$QueuedDownloadsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get itemId =>
+      $composableBuilder(column: $table.itemId, builder: (column) => column);
+
+  GeneratedColumn<String> get serverId =>
+      $composableBuilder(column: $table.serverId, builder: (column) => column);
+
+  GeneratedColumn<String> get userId =>
+      $composableBuilder(column: $table.userId, builder: (column) => column);
+
+  GeneratedColumn<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get qualityPreset => $composableBuilder(
+    column: $table.qualityPreset,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get downloadSource => $composableBuilder(
+    column: $table.downloadSource,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get mediaSourceId => $composableBuilder(
+    column: $table.mediaSourceId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get audioStreamIndex => $composableBuilder(
+    column: $table.audioStreamIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get ownerId =>
+      $composableBuilder(column: $table.ownerId, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<QueuedDownloadStatus, String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<String> get errorMessage => $composableBuilder(
+    column: $table.errorMessage,
+    builder: (column) => column,
+  );
+}
+
+class $$QueuedDownloadsTableTableManager
+    extends
+        RootTableManager<
+          _$OfflineDatabase,
+          $QueuedDownloadsTable,
+          QueuedDownload,
+          $$QueuedDownloadsTableFilterComposer,
+          $$QueuedDownloadsTableOrderingComposer,
+          $$QueuedDownloadsTableAnnotationComposer,
+          $$QueuedDownloadsTableCreateCompanionBuilder,
+          $$QueuedDownloadsTableUpdateCompanionBuilder,
+          (
+            QueuedDownload,
+            BaseReferences<
+              _$OfflineDatabase,
+              $QueuedDownloadsTable,
+              QueuedDownload
+            >,
+          ),
+          QueuedDownload,
+          PrefetchHooks Function()
+        > {
+  $$QueuedDownloadsTableTableManager(
+    _$OfflineDatabase db,
+    $QueuedDownloadsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$QueuedDownloadsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$QueuedDownloadsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$QueuedDownloadsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> itemId = const Value.absent(),
+                Value<String> serverId = const Value.absent(),
+                Value<String> userId = const Value.absent(),
+                Value<String> metadataJson = const Value.absent(),
+                Value<String> qualityPreset = const Value.absent(),
+                Value<String> downloadSource = const Value.absent(),
+                Value<String?> mediaSourceId = const Value.absent(),
+                Value<int?> audioStreamIndex = const Value.absent(),
+                Value<String?> ownerId = const Value.absent(),
+                Value<QueuedDownloadStatus> status = const Value.absent(),
+                Value<String?> errorMessage = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => QueuedDownloadsCompanion(
+                itemId: itemId,
+                serverId: serverId,
+                userId: userId,
+                metadataJson: metadataJson,
+                qualityPreset: qualityPreset,
+                downloadSource: downloadSource,
+                mediaSourceId: mediaSourceId,
+                audioStreamIndex: audioStreamIndex,
+                ownerId: ownerId,
+                status: status,
+                errorMessage: errorMessage,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String itemId,
+                required String serverId,
+                required String userId,
+                required String metadataJson,
+                required String qualityPreset,
+                required String downloadSource,
+                Value<String?> mediaSourceId = const Value.absent(),
+                Value<int?> audioStreamIndex = const Value.absent(),
+                Value<String?> ownerId = const Value.absent(),
+                required QueuedDownloadStatus status,
+                Value<String?> errorMessage = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => QueuedDownloadsCompanion.insert(
+                itemId: itemId,
+                serverId: serverId,
+                userId: userId,
+                metadataJson: metadataJson,
+                qualityPreset: qualityPreset,
+                downloadSource: downloadSource,
+                mediaSourceId: mediaSourceId,
+                audioStreamIndex: audioStreamIndex,
+                ownerId: ownerId,
+                status: status,
+                errorMessage: errorMessage,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$QueuedDownloadsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$OfflineDatabase,
+      $QueuedDownloadsTable,
+      QueuedDownload,
+      $$QueuedDownloadsTableFilterComposer,
+      $$QueuedDownloadsTableOrderingComposer,
+      $$QueuedDownloadsTableAnnotationComposer,
+      $$QueuedDownloadsTableCreateCompanionBuilder,
+      $$QueuedDownloadsTableUpdateCompanionBuilder,
+      (
+        QueuedDownload,
+        BaseReferences<
+          _$OfflineDatabase,
+          $QueuedDownloadsTable,
+          QueuedDownload
+        >,
+      ),
+      QueuedDownload,
+      PrefetchHooks Function()
+    >;
 
 class $OfflineDatabaseManager {
   final _$OfflineDatabase _db;
@@ -2969,4 +4018,6 @@ class $OfflineDatabaseManager {
         _db,
         _db.autoDownloadSubscriptions,
       );
+  $$QueuedDownloadsTableTableManager get queuedDownloads =>
+      $$QueuedDownloadsTableTableManager(_db, _db.queuedDownloads);
 }

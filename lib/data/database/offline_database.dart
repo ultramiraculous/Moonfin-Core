@@ -67,12 +67,38 @@ class AutoDownloadSubscriptions extends Table {
   Set<Column> get primaryKey => {seriesId, serverId, userId};
 }
 
-@DriftDatabase(tables: [DownloadedItems, AutoDownloadSubscriptions])
+/// How far a [QueuedDownloads] entry has got.
+enum QueuedDownloadStatus { waiting, started, failed }
+
+/// A download that was asked for and isn't on the device yet, kept so it
+/// outlives the process. Rows are read back in the order they were added.
+class QueuedDownloads extends Table {
+  TextColumn get itemId => text()();
+  TextColumn get serverId => text()();
+  TextColumn get userId => text()();
+  TextColumn get metadataJson => text()();
+  TextColumn get qualityPreset => text()();
+  TextColumn get downloadSource => text()();
+  TextColumn get mediaSourceId => text().nullable()();
+  IntColumn get audioStreamIndex => integer().nullable()();
+
+  /// The series, season or collection page the download was started from.
+  TextColumn get ownerId => text().nullable()();
+  TextColumn get status => textEnum<QueuedDownloadStatus>()();
+  TextColumn get errorMessage => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {itemId, serverId, userId};
+}
+
+@DriftDatabase(
+  tables: [DownloadedItems, AutoDownloadSubscriptions, QueuedDownloads],
+)
 class OfflineDatabase extends _$OfflineDatabase {
   OfflineDatabase(super.e);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -83,6 +109,9 @@ class OfflineDatabase extends _$OfflineDatabase {
           () => m.addColumn(downloadedItems, downloadedItems.downloadSource),
         );
         await _tolerateExisting(() => m.createTable(autoDownloadSubscriptions));
+      }
+      if (from < 3) {
+        await _tolerateExisting(() => m.createTable(queuedDownloads));
       }
     },
   );

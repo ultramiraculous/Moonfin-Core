@@ -31,4 +31,11 @@ class ServerLog {
     ServerLogLevel level = ServerLogLevel.debug,
     Object? error,
   }) => emit('network', level, message, error: error);
+
+  /// Names items by id, since reports get posted publicly.
+  static void downloads(
+    String message, {
+    ServerLogLevel level = ServerLogLevel.info,
+    Object? error,
+  }) => emit('downloads', level, message, error: error);
 }

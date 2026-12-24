@@ -288,6 +288,7 @@ class _DiagnosticsSettingsScreenState extends State<DiagnosticsSettingsScreen> {
     LogCategory.playback => 'Playback',
     LogCategory.sync => 'Sync',
     LogCategory.artwork => 'Artwork',
+    LogCategory.downloads => 'Downloads',
   };
 }
 
