@@ -312,7 +312,7 @@ void main() {
 
     test('is dropped when it finished after all', () async {
       await leaveStarted(DownloadQuality.original);
-      await repo.updateDownloadStatus('ep-1', 2);
+      await repo.completeDownload('ep-1', path: '/ep-1.mkv', fileSize: 1);
       final (after, _) = launch();
       await after.recoverIncompleteDownloads();
       expect(after.activeDownloads, isEmpty);

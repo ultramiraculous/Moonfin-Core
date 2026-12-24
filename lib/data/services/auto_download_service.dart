@@ -754,6 +754,7 @@ class AutoDownloadService extends ChangeNotifier {
   }) async {
     var deleted = 0;
     for (final episode in plan.toDelete) {
+      if (downloader.inFlightItemIds.contains(episode.id)) continue;
       if (await downloader.deleteDownloadedFiles(episode)) {
         deleted++;
         state.release(episode.id, sizeOf(episode));
