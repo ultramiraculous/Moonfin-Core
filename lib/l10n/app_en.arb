@@ -4409,6 +4409,18 @@
     "@savedMediaNoDownloadsDetail": {
         "description": "Empty state body when no downloads are on the device"
     },
+    "downloadNotRestarted": "This download couldn't be restarted.",
+    "@downloadNotRestarted": {
+        "description": "Error on a download that was cut off when the app closed and couldn't be started again at the next launch"
+    },
+    "failedDownloads": "Failed",
+    "@failedDownloads": {
+        "description": "Heading on the active downloads tab above the downloads that failed or were interrupted"
+    },
+    "retryAll": "Retry all",
+    "@retryAll": {
+        "description": "Button that queues every failed download again"
+    },
     "savedMediaNoActiveDownloads": "Nothing downloading right now",
     "@savedMediaNoActiveDownloads": {
         "description": "Empty state for the active downloads tab"

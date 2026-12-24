@@ -8,9 +8,9 @@ import 'download_service.dart';
 
 /// Whether there is any saved media worth opening the downloads screen for.
 ///
-/// Counts a completed file on disk, or a transfer still running. A queued or
-/// in-flight download counts so that starting your first one still leaves a
-/// way in to watch it or cancel it.
+/// Counts a completed file on disk, or an unfinished download. A queued or
+/// in-flight one counts so that starting your first one still leaves a way in
+/// to watch it or cancel it, and a failed one so it can be retried.
 ///
 /// Shell rows don't count. Saving an episode also writes a Series and a Season
 /// row that are marked complete and carry artwork but hold no file, and the
@@ -18,7 +18,7 @@ import 'download_service.dart';
 /// the same question here keeps the nav entry and the screen in step.
 class SavedMediaPresence extends ChangeNotifier {
   SavedMediaPresence(OfflineRepository repository, this._downloads) {
-    _running = _hasRunningDownload;
+    _unfinished = _hasUnfinishedDownload;
     _sub = repository
         .watchItems(onlyCompleted: true)
         .map(partitionDownloadCatalog)
@@ -29,26 +29,24 @@ class SavedMediaPresence extends ChangeNotifier {
   final DownloadService _downloads;
   StreamSubscription<void>? _sub;
   bool _saved = false;
-  bool _running = false;
+  bool _unfinished = false;
 
-  bool get hasSavedMedia => _saved || _running;
+  bool get hasSavedMedia => _saved || _unfinished;
 
   /// A finished transfer stays in the map rather than being taken out of it,
-  /// so the complete and failed ones have to be skipped to tell whether
-  /// anything is actually moving.
-  bool get _hasRunningDownload => _downloads.activeDownloads.values.any(
-    (progress) => !progress.isComplete && progress.error == null,
-  );
+  /// so those have to be skipped.
+  bool get _hasUnfinishedDownload =>
+      _downloads.activeDownloads.values.any((progress) => !progress.isComplete);
 
-  void _onDownloadsChanged() => _update(running: _hasRunningDownload);
+  void _onDownloadsChanged() => _update(unfinished: _hasUnfinishedDownload);
 
   /// Only tells anyone when the answer changes. The download service reports
   /// progress as it goes, and a nav bar that rebuilt on every tick of it would
   /// be redrawing three times a second for a question it asks once.
-  void _update({bool? saved, bool? running}) {
+  void _update({bool? saved, bool? unfinished}) {
     final before = hasSavedMedia;
     if (saved != null) _saved = saved;
-    if (running != null) _running = running;
+    if (unfinished != null) _unfinished = unfinished;
     if (hasSavedMedia != before) notifyListeners();
   }
 

@@ -1297,11 +1297,7 @@ class _ConnectivityListenerState extends ConsumerState<_ConnectivityListener>
         );
       }
     }
-    if (GetIt.instance.isRegistered<DownloadService>()) {
-      _downloadErrorSub = GetIt.instance<DownloadService>().errors.listen(
-        _handleDownloadError,
-      );
-    }
+    _downloadErrorSub = DownloadService.errors.listen(_handleDownloadError);
     if (GetIt.instance.isRegistered<AchievementsService>()) {
       final achievements = GetIt.instance<AchievementsService>();
       _chatMessageSub = achievements.incomingMessages.listen(

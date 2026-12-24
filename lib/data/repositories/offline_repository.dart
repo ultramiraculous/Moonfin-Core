@@ -304,6 +304,100 @@ class OfflineRepository {
         .go();
   }
 
+  // ---------------------------------------------------------------------
+  // Download queue
+
+  Expression<bool> _queueKey(
+    $QueuedDownloadsTable t, {
+    required String serverId,
+    required String userId,
+    String? itemId,
+  }) {
+    final account = t.serverId.equals(serverId) & t.userId.equals(userId);
+    return itemId == null ? account : account & t.itemId.equals(itemId);
+  }
+
+  /// The account's unfinished downloads, in the order they were queued.
+  Future<List<QueuedDownload>> getQueuedDownloads({
+    required String serverId,
+    required String userId,
+  }) =>
+      (_db.select(_db.queuedDownloads)
+            ..where((t) => _queueKey(t, serverId: serverId, userId: userId))
+            ..orderBy([(t) => OrderingTerm.asc(t.rowId)]))
+          .get();
+
+  /// Adds [rows] to the end of the queue. An item already in it moves there.
+  Future<void> saveQueuedDownloads(List<QueuedDownloadsCompanion> rows) =>
+      _db.batch(
+        (batch) => batch.insertAll(
+          _db.queuedDownloads,
+          rows,
+          mode: InsertMode.insertOrReplace,
+        ),
+      );
+
+  Future<QueuedDownload?> getQueuedDownload({
+    required String serverId,
+    required String userId,
+    required String itemId,
+  }) =>
+      (_db.select(_db.queuedDownloads)..where(
+            (t) => _queueKey(
+              t,
+              serverId: serverId,
+              userId: userId,
+              itemId: itemId,
+            ),
+          ))
+          .getSingleOrNull();
+
+  Future<void> updateQueuedDownload({
+    required String serverId,
+    required String userId,
+    required String itemId,
+    required QueuedDownloadStatus status,
+    String? error,
+  }) async {
+    await (_db.update(_db.queuedDownloads)..where(
+          (t) =>
+              _queueKey(t, serverId: serverId, userId: userId, itemId: itemId),
+        ))
+        .write(
+          QueuedDownloadsCompanion(
+            status: Value(status),
+            errorMessage: Value(error),
+          ),
+        );
+  }
+
+  Future<void> deleteQueuedDownload({
+    required String serverId,
+    required String userId,
+    required String itemId,
+  }) async {
+    await (_db.delete(_db.queuedDownloads)..where(
+          (t) =>
+              _queueKey(t, serverId: serverId, userId: userId, itemId: itemId),
+        ))
+        .go();
+  }
+
+  /// Empties the account's queue, leaving the failed downloads to retry.
+  Future<void> clearDownloadQueue({
+    required String serverId,
+    required String userId,
+  }) async {
+    await (_db.delete(_db.queuedDownloads)..where(
+          (t) =>
+              _queueKey(t, serverId: serverId, userId: userId) &
+              t.status.equalsValue(QueuedDownloadStatus.failed).not(),
+        ))
+        .go();
+  }
+
+  // ---------------------------------------------------------------------
+
   /// Every completed episode download that knows its series, without the
   /// metadata blobs.
   Future<List<DownloadedEpisodeRef>> getDownloadedEpisodes() async {
@@ -372,7 +466,9 @@ class OfflineRepository {
         .go();
   }
 
+  /// Clears every download, unfinished ones included, on every account.
   Future<void> deleteAllItems() async {
+    await _db.delete(_db.queuedDownloads).go();
     await _db.delete(_db.downloadedItems).go();
   }
 

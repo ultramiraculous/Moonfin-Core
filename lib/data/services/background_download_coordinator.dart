@@ -223,29 +223,46 @@ class BackgroundDownloadCoordinator {
   Future<Set<Task>> nativeTasks() async =>
       (await FileDownloader().allTasks(allGroups: true)).toSet();
 
-  /// Restarts tasks whose records outlived their native task. Records
-  /// deleted beforehand stay dead.
-  Future<void> rescheduleKilledTasks() async {
-    if (!isSupported) return;
+  /// Restarts tasks whose records outlived their native task, and returns the
+  /// ones that couldn't be. Records deleted beforehand stay dead.
+  Future<List<Task>> rescheduleKilledTasks() async {
+    if (!isSupported) return const [];
     try {
-      if (PlatformDetection.isDesktop) {
-        await _restartDesktopTasks();
-      } else {
-        await FileDownloader().rescheduleKilledTasks();
+      if (PlatformDetection.isDesktop || PlatformDetection.isIOS) {
+        return await _restartStoppedTasks();
       }
-    } catch (_) {}
+      return (await FileDownloader().rescheduleKilledTasks()).$2;
+    } catch (_) {
+      return const [];
+    }
   }
 
-  /// Desktop transfers die with the app. A task paused on the way out, or one
-  /// whose last attempt failed partway, has resume data and continues from its
-  /// temp file. The rest start over, as the plugin's own reschedule does.
-  Future<void> _restartDesktopTasks() async {
+  /// Desktop transfers die with the app, and iOS cancels them when the user
+  /// force quits it. A task paused on the way out, or one whose last attempt
+  /// failed partway, has resume data and continues from its temp file. The
+  /// rest start over, as the plugin's own reschedule does.
+  Future<List<Task>> _restartStoppedTasks() async {
     final downloader = FileDownloader();
+    // New downloads can start meanwhile, and those are left alone.
+    final leftOver = {
+      for (final record in await downloader.database.allRecords(
+        group: mediaGroup,
+      ))
+        record.taskId,
+    };
+    if (leftOver.isEmpty) return const [];
+    if (PlatformDetection.isIOS) {
+      // iOS reports what it cancelled, resume data included, only once the app
+      // reconnects to its transfers.
+      await nativeTasks();
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+    final failed = <Task>[];
     final native = await nativeTasks();
     final records = await downloader.database.allRecords(group: mediaGroup);
     for (final record in records) {
       final task = record.task;
-      if (task is! DownloadTask) continue;
+      if (task is! DownloadTask || !leftOver.contains(task.taskId)) continue;
       final restart = switch (record.status) {
         TaskStatus.paused => true,
         TaskStatus.enqueued ||
@@ -253,10 +270,19 @@ class BackgroundDownloadCoordinator {
         TaskStatus.waitingToRetry => !native.contains(task),
         _ => false,
       };
-      if (!restart || await downloader.resume(task)) continue;
+      if (!restart) continue;
+      if (await downloader.resume(task)) {
+        ServerLog.downloads('${task.taskId} resumed');
+        continue;
+      }
       await downloader.database.deleteRecordWithId(task.taskId);
-      await downloader.enqueue(task);
+      final enqueued = await downloader.enqueue(task);
+      ServerLog.downloads(
+        '${task.taskId} ${enqueued ? 'started over' : 'not restarted'}',
+      );
+      if (!enqueued) failed.add(task);
     }
+    return failed;
   }
 
   /// Pauses the running media tasks that can resume, so the plugin saves their

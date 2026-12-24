@@ -38,6 +38,7 @@ import '../repositories/offline_repository.dart';
 import '../utils/next_up_enrichment.dart';
 import 'background_download_coordinator.dart';
 import 'book_reader_service.dart';
+import 'connectivity_service.dart';
 import 'download_notification_service.dart';
 import 'legacy_download_engine.dart';
 import 'media3_transmux_downloader.dart';
@@ -305,20 +306,60 @@ class _QueuedDownload {
     this.quality,
     this.source,
     this.mediaSourceId,
-    this.audioStreamIndex,
-  );
+    this.audioStreamIndex, {
+    this.ownerId,
+  });
 
   final AggregatedItem item;
   final DownloadQuality quality;
   final DownloadSource source;
   final String? mediaSourceId;
   final int? audioStreamIndex;
+  final String? ownerId;
   final Completer<void> completer = Completer<void>();
+
+  /// The media sources are left out: they are the bulk of an item, and the
+  /// download fetches them again when it starts.
+  QueuedDownloadsCompanion toRow({
+    required String serverId,
+    required String userId,
+  }) => QueuedDownloadsCompanion.insert(
+    itemId: item.id,
+    serverId: serverId,
+    userId: userId,
+    metadataJson: jsonEncode(
+      {...item.rawData}
+        ..remove('MediaSources')
+        ..remove('MediaStreams'),
+    ),
+    qualityPreset: quality.name,
+    downloadSource: source.name,
+    mediaSourceId: Value(mediaSourceId),
+    audioStreamIndex: Value(audioStreamIndex),
+    ownerId: Value(ownerId),
+    status: QueuedDownloadStatus.waiting,
+  );
+
+  static _QueuedDownload fromRow(QueuedDownload row) => _QueuedDownload(
+    AggregatedItem(
+      id: row.itemId,
+      serverId: row.serverId,
+      rawData: jsonDecode(row.metadataJson) as Map<String, dynamic>,
+    ),
+    DownloadQuality.fromName(row.qualityPreset),
+    DownloadSource.fromName(row.downloadSource),
+    row.mediaSourceId,
+    row.audioStreamIndex,
+    ownerId: row.ownerId,
+  );
 }
 
 class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   final MediaServerClient _client;
   final DownloadNotificationService _notificationService;
+
+  /// The account whose saved queue this instance owns.
+  final String _userId;
   late final Dio _downloadDio;
   final LegacyDownloadEngine _legacyEngine = LegacyDownloadEngine();
 
@@ -392,6 +433,28 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   final Map<String, _QueuedDownload> _pendingDownloadByItemId = {};
   var _runningDownloadCount = 0;
   var _isDrainingDownloadQueue = false;
+
+  /// Items past the queue that have no downloads row yet.
+  final Set<String> _preparing = {};
+
+  /// Holds a restored queue until the server can be reached.
+  bool _queueHeld = false;
+  ConnectivityService? _heldOn;
+
+  /// Set once another instance takes over, which then owns the saved queue.
+  bool _replaced = false;
+
+  /// The latest write to the saved queue. Each one waits for the last, so a
+  /// removal can't overtake the save it undoes.
+  Future<void> _queueWrites = Future.value();
+  final List<_QueuedDownload> _unsaved = [];
+
+  /// Saved queue entries with a transfer in this process, whichever instance
+  /// started it, so a new instance doesn't start one again.
+  static final Set<(String, String, String)> _transferring = {};
+
+  (String, String, String) _queueKey(String itemId) =>
+      (_serverId, _userId, itemId);
 
   /// Estimated bytes of downloads that passed the storage check but have not
   /// committed a file size yet, keyed by itemId. Counted by
@@ -467,17 +530,19 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     return (done: ids.length - remaining, total: ids.length, current: current);
   }
 
-  final StreamController<String> _errorController =
+  /// Shared by every instance, so a listener keeps hearing about failures
+  /// after an account switch replaces the service.
+  static final StreamController<String> _errorController =
       StreamController<String>.broadcast();
-  Stream<String> get errors => _errorController.stream;
+  static Stream<String> get errors => _errorController.stream;
 
-  void _emitError(String message) {
-    if (!_errorController.isClosed) {
-      _errorController.add(message);
-    }
-  }
+  void _emitError(String message) => _errorController.add(message);
 
-  DownloadService(this._client, this._notificationService) {
+  DownloadService(
+    this._client,
+    this._notificationService, {
+    this._userId = '',
+  }) {
     _downloadDio = Dio(
       BaseOptions(
         connectTimeout: const Duration(seconds: 30),
@@ -596,6 +661,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       _prefs.effectiveDownloadConcurrentCount;
 
   void _onPreferencesChanged() {
+    if (_queueHeld) unawaited(_releaseQueueIfReachable());
     _drainDownloadQueue();
     _configureNativeDownloadConcurrency();
   }
@@ -606,8 +672,206 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     unawaited(coordinator.configureMaximumConcurrentDownloads());
   }
 
+  /// Downloads queued together, like a whole season, share one write.
+  void _saveToQueue(_QueuedDownload download) {
+    _unsaved.add(download);
+    if (_unsaved.length > 1) return;
+    _writeQueue(() {
+      final rows = [
+        for (final download in _unsaved)
+          download.toRow(serverId: _serverId, userId: _userId),
+      ];
+      _unsaved.clear();
+      return _offlineRepo.saveQueuedDownloads(rows);
+    });
+  }
+
+  void _removeFromSavedQueue(String itemId) => _writeQueue(
+    () => _offlineRepo.deleteQueuedDownload(
+      serverId: _serverId,
+      userId: _userId,
+      itemId: itemId,
+    ),
+  );
+
+  void _updateSavedQueue(
+    String itemId,
+    QueuedDownloadStatus status, {
+    String? error,
+  }) => _writeQueue(
+    () => _offlineRepo.updateQueuedDownload(
+      serverId: _serverId,
+      userId: _userId,
+      itemId: itemId,
+      status: status,
+      error: error,
+    ),
+  );
+
+  /// Drops a finished or cancelled download from the saved queue, and keeps a
+  /// failed one there to retry.
+  void _settleSavedQueue(String itemId) {
+    final download = _activeDownloads[itemId];
+    final error = download?.error;
+    if (error != null) {
+      ServerLog.downloads(
+        '$itemId failed',
+        level: ServerLogLevel.warning,
+        error: error,
+      );
+    } else {
+      ServerLog.downloads(
+        '$itemId ${download?.isComplete ?? false ? 'finished' : 'cancelled'}',
+      );
+    }
+    error == null
+        ? _removeFromSavedQueue(itemId)
+        : _updateSavedQueue(itemId, QueuedDownloadStatus.failed, error: error);
+  }
+
+  void _writeQueue(Future<void> Function() write) {
+    _queueWrites = _queueWrites.then((_) => write()).catchError((Object e) {
+      ServerLog.downloads(
+        'Queue not saved',
+        level: ServerLogLevel.warning,
+        error: e,
+      );
+    });
+  }
+
+  /// Lists the downloads that were unfinished when the app last closed. The
+  /// waiting ones, and originals that were cut off, start once the server can
+  /// be reached. Failed ones wait for a retry.
+  Future<void> _restoreQueue() async {
+    final waiting = <QueuedDownload>[];
+    try {
+      await _queueWrites;
+      final rows = await _offlineRepo.getQueuedDownloads(
+        serverId: _serverId,
+        userId: _userId,
+      );
+      for (final row in rows) {
+        if (inFlightItemIds.contains(row.itemId)) continue;
+        if (row.status == QueuedDownloadStatus.waiting) {
+          waiting.add(row);
+          continue;
+        }
+        if (_transferring.contains(_queueKey(row.itemId))) continue;
+        var error = row.errorMessage;
+        if (row.status == QueuedDownloadStatus.started) {
+          final saved = await _offlineRepo.getItem(row.itemId);
+          if (saved?.downloadStatus == 2) {
+            _removeFromSavedQueue(row.itemId);
+            continue;
+          }
+          if (saved?.downloadStatus != 3) {
+            waiting.add(row);
+            continue;
+          }
+          error = saved?.errorMessage;
+          _updateSavedQueue(
+            row.itemId,
+            QueuedDownloadStatus.failed,
+            error: error,
+          );
+        }
+        _listFailed(row, error ?? '');
+      }
+      for (final row in rows) {
+        if (row.ownerId case final ownerId?
+            when row.status != QueuedDownloadStatus.failed) {
+          _batchItemsByOwner.putIfAbsent(ownerId, () => {}).add(row.itemId);
+        }
+      }
+    } catch (e) {
+      ServerLog.downloads(
+        'Queue not restored',
+        level: ServerLogLevel.warning,
+        error: e,
+      );
+    }
+    if (_replaced || waiting.isEmpty) return;
+    ServerLog.downloads('Restored ${waiting.length} waiting downloads');
+    _queueHeld = true;
+    for (final row in waiting) {
+      _enqueue(_QueuedDownload.fromRow(row));
+    }
+    unawaited(_startRestoredQueue());
+  }
+
+  void _listFailed(QueuedDownload row, String error) {
+    final download = _QueuedDownload.fromRow(row);
+    _sources[row.itemId] = download.source;
+    _activeDownloads[row.itemId] = DownloadProgress(
+      itemId: row.itemId,
+      fileName: download.item.name,
+      error: error,
+      quality: download.quality,
+    );
+    notifyListeners();
+  }
+
+  /// Queues a failed download again, as it was first asked for. False when it
+  /// is no longer in the saved queue.
+  Future<bool> retryDownload(String itemId) async {
+    await _queueWrites;
+    final row = await _offlineRepo.getQueuedDownload(
+      serverId: _serverId,
+      userId: _userId,
+      itemId: itemId,
+    );
+    if (row == null) return false;
+    final download = _QueuedDownload.fromRow(row);
+    unawaited(
+      downloadItem(
+        download.item,
+        quality: download.quality,
+        source: download.source,
+        mediaSourceId: download.mediaSourceId,
+        audioStreamIndex: download.audioStreamIndex,
+        ownerId: download.ownerId,
+      ).catchError((_) {}),
+    );
+    return true;
+  }
+
+  /// Takes a failed download off the list for good.
+  Future<void> dismissFailedDownload(String itemId) async {
+    if (_activeDownloads[itemId]?.error == null) return;
+    _activeDownloads.remove(itemId);
+    _removeFromSavedQueue(itemId);
+    notifyListeners();
+    final row = await _offlineRepo.getItem(itemId);
+    if (row?.downloadStatus == 3) await _offlineRepo.deleteItem(itemId);
+  }
+
+  Future<void> _startRestoredQueue() async {
+    if (GetIt.instance.isRegistered<ConnectivityService>()) {
+      final connectivity = GetIt.instance<ConnectivityService>();
+      _heldOn = connectivity..addListener(_releaseQueueIfReachable);
+      try {
+        await connectivity.recheckNow();
+      } catch (_) {}
+    }
+    await _releaseQueueIfReachable();
+  }
+
+  Future<void> _releaseQueueIfReachable() async {
+    if (!_queueHeld || !(_heldOn?.canReachServer ?? true)) return;
+    if (!await _checkWifiPolicy() || !_queueHeld) return;
+    _stopHoldingQueue();
+    ServerLog.downloads('Server reachable, starting the restored queue');
+    _drainDownloadQueue();
+  }
+
+  void _stopHoldingQueue() {
+    _queueHeld = false;
+    _heldOn?.removeListener(_releaseQueueIfReachable);
+    _heldOn = null;
+  }
+
   void _drainDownloadQueue() {
-    if (_isDrainingDownloadQueue || _cancelAllRequested) return;
+    if (_isDrainingDownloadQueue || _cancelAllRequested || _queueHeld) return;
     _isDrainingDownloadQueue = true;
     try {
       while (_runningDownloadCount < _maximumConcurrentDownloads &&
@@ -628,6 +892,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     // preparation window (metadata fetch, limit checks, path setup). A
     // cancelled leftover token from a previous attempt is replaced.
     _cancelTokens[queued.item.id] = CancelToken();
+    _preparing.add(queued.item.id);
+    ServerLog.downloads('${queued.item.id} starting');
     try {
       await _downloadItemNow(
         queued.item,
@@ -663,6 +929,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
       }
     } finally {
+      final neverStarted = _preparing.remove(queued.item.id);
+      _transferring.remove(_queueKey(queued.item.id));
+      if (!neverStarted || !_replaced) _settleSavedQueue(queued.item.id);
       _reservedStorageBytes.remove(queued.item.id);
       _runningDownloadCount--;
       _drainDownloadQueue();
@@ -731,6 +1000,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     (entry) =>
         !entry.value.isComplete &&
         entry.value.error == null &&
+        !(_queueHeld && _pendingDownloadByItemId.containsKey(entry.key)) &&
         (_pluginContexts[entry.key]?.currentTaskId.isEmpty ?? true),
   );
 
@@ -1542,6 +1812,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   void _onTaskStatus(bgd.TaskStatusUpdate update) {
     final itemId = _itemIdForTask(update.task);
     if (itemId == null) return;
+    ServerLog.downloads(
+      '$itemId native task ${update.status.name}',
+      error: update.exception?.description,
+    );
     final ctx = _pluginContexts[itemId];
     if (ctx == null || update.task.taskId != ctx.currentTaskId) {
       _handleUnattendedTaskUpdate(itemId, update);
@@ -1744,6 +2018,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       final savePath = _savePathForTask(task) ?? await task.filePath();
       final quality = DownloadQuality.fromName(row.qualityPreset);
       await _persistCompletedFile(itemId, savePath, quality);
+      _removeFromSavedQueue(itemId);
       notifyListeners();
     } catch (e) {
       await _offlineRepo.updateDownloadStatus(itemId, 3, error: e.toString());
@@ -2360,13 +2635,15 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
 
   /// [mediaSourceId] picks one version of a multi-version item, the server's
   /// default when null. [audioStreamIndex] picks the audio track a transcode
-  /// keeps, the audio language settings' choice when null.
+  /// keeps, the audio language settings' choice when null. [ownerId] is the
+  /// page a batch was started from.
   Future<void> downloadItem(
     AggregatedItem item, {
     DownloadQuality quality = DownloadQuality.original,
     DownloadSource source = DownloadSource.manual,
     String? mediaSourceId,
     int? audioStreamIndex,
+    String? ownerId,
   }) {
     if (!canDownloadTranscoded) quality = DownloadQuality.original;
     // Browser downloads are delegated to the platform and do not have a
@@ -2401,8 +2678,20 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       source,
       mediaSourceId,
       audioStreamIndex,
+      ownerId: ownerId,
     );
-    _sources[item.id] = source;
+    ServerLog.downloads(
+      '${item.id} queued (${quality.name}, ${source.name})',
+    );
+    _saveToQueue(queued);
+    _enqueue(queued);
+    _drainDownloadQueue();
+    return queued.completer.future;
+  }
+
+  void _enqueue(_QueuedDownload queued) {
+    final item = queued.item;
+    _sources[item.id] = queued.source;
     _pendingDownloadByItemId[item.id] = queued;
     _pendingDownloads.addLast(queued);
     // List the queued item immediately so download lists can show (and
@@ -2411,12 +2700,10 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     _activeDownloads[item.id] = DownloadProgress(
       itemId: item.id,
       fileName: item.name,
-      quality: quality,
+      quality: queued.quality,
       isQueued: true,
     );
     notifyListeners();
-    _drainDownloadQueue();
-    return queued.completer.future;
   }
 
   Future<void> _downloadItemNow(
@@ -2683,6 +2970,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           playbackPositionTicks: Value(fullItem.playbackPositionTicks ?? 0),
         ),
       );
+      _preparing.remove(item.id);
+      _transferring.add(_queueKey(item.id));
+      _updateSavedQueue(item.id, QueuedDownloadStatus.started);
 
       _downloadStartTimes[item.id] = DateTime.now();
 
@@ -2875,6 +3165,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
             usePluginEngine = false;
           }
         }
+        ServerLog.downloads('${item.id} using the in-process engine');
         return _legacyEngine.downloadWithHangGuard(
           downloadUrl,
           savePath!,
@@ -3196,6 +3487,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     _totalQueued += toQueue.length;
     final queuedIds = {for (final item in toQueue) item.id};
     if (ownerId != null) {
+      // A restored batch leaves its items behind once it is done.
+      if (batchProgressFor(ownerId) == null) _batchItemsByOwner.remove(ownerId);
       _batchItemsByOwner.putIfAbsent(ownerId, () => {}).addAll(queuedIds);
     }
     notifyListeners();
@@ -3205,7 +3498,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       // One failing item must not reject the whole batch; its failure is
       // already recorded as an error entry on the service.
       downloads.add(
-        downloadItem(item, quality: quality, source: source).catchError((_) {}),
+        downloadItem(
+          item,
+          quality: quality,
+          source: source,
+          ownerId: ownerId,
+        ).catchError((_) {}),
       );
     }
     final done = Future.wait(downloads).then((_) {}).whenComplete(() async {
@@ -3392,6 +3690,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final active = _activeDownloads[item.id];
     if (active != null && (active.isComplete || active.error != null)) {
       _activeDownloads.remove(item.id);
+      _removeFromSavedQueue(item.id);
     }
     try {
       final downloadsDir = await _storagePath.getOfflineRoot();
@@ -3984,6 +4283,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         _activeDownloads.remove(itemId);
       }
       if (!pending.completer.isCompleted) pending.completer.complete();
+      _removeFromSavedQueue(itemId);
       notifyListeners();
       return;
     }
@@ -4004,14 +4304,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
     // Cancelled items never complete, so drop them from the shared total or
     // a batch still running beside this one could never reach it.
-    _totalQueued -= queued.length + running.length;
+    // Restored items were never in it.
+    _totalQueued = max(0, _totalQueued - queued.length - running.length);
     for (final id in [...queued, ...running]) {
       cancelDownload(id);
     }
   }
 
-  void cancelAll() {
-    _cancelAllRequested = true;
+  void _clearPending() {
     for (final pending in _pendingDownloads) {
       if (!pending.completer.isCompleted) pending.completer.complete();
       final progress = _activeDownloads[pending.item.id];
@@ -4021,6 +4321,19 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
     _pendingDownloads.clear();
     _pendingDownloadByItemId.clear();
+  }
+
+  void cancelAll() {
+    _cancelAllRequested = true;
+    _clearPending();
+    if (!_replaced) {
+      _writeQueue(
+        () => _offlineRepo.clearDownloadQueue(
+          serverId: _serverId,
+          userId: _userId,
+        ),
+      );
+    }
     // Running items release their own reservation when they finish; the
     // cleared queue has none.
     _reservedStorageBytes.clear();
@@ -4093,7 +4406,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     notifyListeners();
   }
 
-  Future<void> recoverIncompleteDownloads() async {
+  static const _interruptedTranscode =
+      'Interrupted. Transcoded downloads cannot be resumed.';
+
+  /// Settles what the last run left behind. [restoreQueue] also brings back
+  /// its unfinished downloads.
+  Future<void> recoverIncompleteDownloads({bool restoreQueue = true}) async {
     // Reconcile with the native engine's task database first: tasks may have
     // finished while the app was dead, still be running natively, or have
     // been rescheduled by the plugin at startup.
@@ -4137,7 +4455,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
             await _offlineRepo.updateDownloadStatus(
               item.itemId,
               3,
-              error: 'Interrupted. Transcoded downloads cannot be resumed.',
+              error: _interruptedTranscode,
             );
           }
         } else {
@@ -4164,8 +4482,23 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     // Killed transfers that still fit come back now; the plugin no longer
     // revives them on its own (see BackgroundDownloadCoordinator).
     if (_pluginEngineSupported) {
-      unawaited(_coordinator!.rescheduleKilledTasks());
+      unawaited(
+        _coordinator!.rescheduleKilledTasks().then((failed) {
+          for (final task in failed) {
+            final ctx = _pluginContexts[_itemIdForTask(task)];
+            if (ctx == null || ctx.completer.isCompleted) continue;
+            ctx.completer.completeError(
+              DioException(
+                type: DioExceptionType.unknown,
+                requestOptions: RequestOptions(path: task.url),
+                message: currentAppLocalizations().downloadNotRestarted,
+              ),
+            );
+          }
+        }),
+      );
     }
+    if (restoreQueue) await _restoreQueue();
     unawaited(sweepStagingDir());
   }
 
@@ -4218,6 +4551,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     DownloadedItem row,
     bgd.TaskRecord record,
   ) async {
+    ServerLog.downloads(
+      '${row.itemId} left ${record.status.name} by the last run',
+    );
     switch (record.status) {
       case bgd.TaskStatus.complete:
         await _finalizeUnattendedDownload(row.itemId, record.task);
@@ -4349,6 +4685,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     );
     ctx.currentTaskId = record.task.taskId;
     _pluginContexts[itemId] = ctx;
+    _runningDownloadCount++;
 
     final cancelToken = CancelToken();
     _cancelTokens[itemId] = cancelToken;
@@ -4395,24 +4732,34 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
               quality: quality,
             );
           }
+          _settleSavedQueue(itemId);
           notifyListeners();
         })
         .catchError((Object e) async {
           _pluginContexts.remove(itemId);
           _cancelTokens.remove(itemId);
-          if (e is DioException && e.type == DioExceptionType.cancel) {
+          final cancelled =
+              e is DioException && e.type == DioExceptionType.cancel;
+          // iOS cancels a transfer when the app is force quit, and says so at
+          // the next launch.
+          final cutOff = cancelled && !cancelToken.isCancelled;
+          try {
+            await _deleteFileArtifacts(savePath);
+          } catch (_) {}
+          if (cutOff) {
+            // The plugin may have restarted it before hearing that.
+            await bgd.FileDownloader().cancelTaskWithId(ctx.currentTaskId);
+          }
+          if (cancelled && !(cutOff && quality.isTranscoded)) {
             _activeDownloads.remove(itemId);
-            try {
-              await _deleteFileArtifacts(savePath);
-            } catch (_) {}
+            if (cutOff && await retryDownload(itemId)) return;
             await _offlineRepo.deleteItem(itemId);
           } else {
-            final message = e is DioException
+            final message = cutOff
+                ? _interruptedTranscode
+                : e is DioException
                 ? _friendlyDioError(e)
                 : e.toString();
-            try {
-              await _deleteFileArtifacts(savePath);
-            } catch (_) {}
             await _offlineRepo.updateDownloadStatus(itemId, 3, error: message);
             _activeDownloads[itemId] = DownloadProgress(
               itemId: itemId,
@@ -4420,22 +4767,37 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
               error: message,
               quality: quality,
             );
-            _emitError('${row.name}: $message');
+            if (!cutOff) _emitError('${row.name}: $message');
           }
+          _settleSavedQueue(itemId);
           notifyListeners();
+        })
+        .whenComplete(() {
+          _runningDownloadCount--;
+          _drainDownloadQueue();
         });
   }
 
   /// Detaches app-lifetime listeners when this instance is replaced after a
   /// server switch. Unlike [dispose], in-flight downloads are meant to keep
-  /// running, so nothing is cancelled and the HTTP client stays open.
+  /// running, so the HTTP client stays open. Downloads that haven't started
+  /// stay in the saved queue for the account's next instance.
   void detachFromGlobalState() {
+    _replaced = true;
+    _stopHoldingQueue();
+    _clearPending();
+    for (final itemId in _preparing) {
+      _cancelTokens[itemId]?.cancel();
+    }
+    notifyListeners();
     _prefs.removeListener(_onPreferencesChanged);
     _coordinator?.detach(statusHandler: _onTaskStatus);
   }
 
   @override
   void dispose() {
+    _replaced = true;
+    _stopHoldingQueue();
     _prefs.removeListener(_onPreferencesChanged);
     _coordinator?.detach(statusHandler: _onTaskStatus);
     cancelAll();
@@ -4445,7 +4807,6 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     _rateRefreshTimer?.cancel();
     _rateRefreshTimer = null;
     _downloadDio.close();
-    _errorController.close();
     super.dispose();
   }
 }

@@ -23,6 +23,7 @@ enum LogCategory {
   playback,
   sync,
   artwork,
+  downloads,
 }
 
 extension LogLevelLabel on LogLevel {
@@ -44,6 +45,7 @@ extension LogCategoryLabel on LogCategory {
     LogCategory.playback => 'playback',
     LogCategory.sync => 'sync',
     LogCategory.artwork => 'artwork',
+    LogCategory.downloads => 'downloads',
   };
 }
 

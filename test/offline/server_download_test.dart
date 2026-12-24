@@ -408,7 +408,7 @@ void main() {
       reason: 'no_file',
     );
     final errors = <String>[];
-    final sub = service.errors.listen(errors.add);
+    final sub = DownloadService.errors.listen(errors.add);
 
     await service.downloadItem(item());
     await _waitFor(() => errors.isNotEmpty);

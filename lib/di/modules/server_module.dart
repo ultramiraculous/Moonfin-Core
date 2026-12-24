@@ -121,6 +121,7 @@ void setActiveServerClient(
   final downloadService = DownloadService(
     rawClient,
     _getIt<DownloadNotificationService>(),
+    userId: rawClient.userId ?? '',
   );
   _getIt.registerSingleton<DownloadService>(downloadService);
 
@@ -186,7 +187,10 @@ void _replaceAutoDownloadService(
 
   // Recovery reconciles the native task database; checks wait for it so
   // they see those transfers as in flight.
-  final recovered = downloadService.recoverIncompleteDownloads();
+  final recovered = downloadService.recoverIncompleteDownloads(
+    // The app may be running its own queue beside a headless engine.
+    restoreQueue: !background,
+  );
   final service = AutoDownloadService(
     repository: _getIt<OfflineRepository>(),
     downloader: downloadService,
