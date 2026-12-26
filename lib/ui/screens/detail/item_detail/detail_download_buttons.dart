@@ -228,7 +228,10 @@ class _DownloadButtonState extends State<_DownloadButton> {
           final label = progress.isFinalizing
               ? AppLocalizations.of(context).finalizingDownload
               : progress.isQueued
-              ? AppLocalizations.of(context).queuedDownload
+              ? queuedDownloadLabel(
+                  AppLocalizations.of(context),
+                  downloadService.waitReasonFor(item.id),
+                )
               : progress.progress >= 0
               ? '${(progress.progress * 100).toInt()}%'
               : progress.bytesReceived > 0
@@ -245,7 +248,11 @@ class _DownloadButtonState extends State<_DownloadButton> {
 
         if (batch != null) {
           return wire(
-            label: _batchLabel(batch),
+            label: _batchLabel(
+              AppLocalizations.of(context),
+              downloadService,
+              batch,
+            ),
             icon: Icons.close,
             onPressed: () => downloadService.cancelBatch(item.id),
             isActive: true,
@@ -292,9 +299,18 @@ class _DownloadButtonState extends State<_DownloadButton> {
   static bool _isBatchType(String? type) =>
       type == 'Season' || type == 'Series' || type == 'BoxSet';
 
-  /// "2/5 · 40%": the item in progress and, when known, its percentage.
-  static String _batchLabel(BatchProgress batch) {
+  /// "2/5 · 40%": the item in progress and, when known, its percentage. A
+  /// batch that can't go on says what it is waiting for instead.
+  static String _batchLabel(
+    AppLocalizations l10n,
+    DownloadService service,
+    BatchProgress batch,
+  ) {
     final current = batch.current;
+    final waiting = current == null
+        ? null
+        : service.waitReasonFor(current.itemId);
+    if (waiting != null) return queuedDownloadLabel(l10n, waiting);
     final pct = current != null && current.progress >= 0
         ? ' · ${(current.progress * 100).toInt()}%'
         : '';
@@ -719,9 +735,16 @@ class _DownloadButtonState extends State<_DownloadButton> {
   }) async {
     final isMulti = _isBatchType(item.type);
     final qualities = await service.offeredQualities();
+    final room = await service.storageRoom();
+    final savedBytes = await service.savedCopyBytes(items ?? [item]);
     if (!context.mounted) return;
+    StorageNeed needOf(DownloadQuality quality) =>
+        _storageNeed(items ?? [item], quality, savedBytes);
     if (qualities.length < 2 ||
         (!isMulti && !_supportsTranscoding(item.type))) {
+      final need = needOf(DownloadQuality.original);
+      if (!await _confirmFits(context, need, room)) return;
+      if (!context.mounted) return;
       _startDownload(
         context,
         item,
@@ -744,8 +767,11 @@ class _DownloadButtonState extends State<_DownloadButton> {
           : AppLocalizations.of(context).downloadQuality,
       items: items ?? const [],
       header: keepRow,
+      fits: (quality) => room.shortageFor(needOf(quality)) == null,
     );
     if (quality == null || !context.mounted) return;
+    if (!await _confirmFits(context, needOf(quality), room)) return;
+    if (!context.mounted) return;
     _startDownload(
       context,
       item,
@@ -754,6 +780,74 @@ class _DownloadButtonState extends State<_DownloadButton> {
       items: items,
       audioStreamIndex: audioStreamIndex,
     );
+  }
+
+  /// What downloading all of [items] takes, counting what has no known size
+  /// as nothing. [savedBytes] holds the sizes of the copies they replace.
+  static StorageNeed _storageNeed(
+    List<AggregatedItem> items,
+    DownloadQuality quality,
+    Map<String, int> savedBytes,
+  ) {
+    var bytes = 0;
+    var growth = 0;
+    for (final item in items) {
+      final size = estimateDownloadSizeBytes(item, quality);
+      bytes += size;
+      growth += size - (savedBytes[item.id] ?? 0);
+    }
+    return (bytes: bytes, growth: growth);
+  }
+
+  /// Asks before queueing more than the [room] there is. True to go ahead.
+  static Future<bool> _confirmFits(
+    BuildContext context,
+    StorageNeed need,
+    StorageRoom room,
+  ) async {
+    final shortage = room.shortageFor(need);
+    if (shortage == null) return true;
+    final overLimit = shortage == DownloadWait.storageLimit;
+    final needed = overLimit ? need.growth : need.bytes;
+    final free = math.max(0, (overLimit ? room.limit : room.device) ?? 0);
+    final prefs = GetIt.instance<UserPreferences>();
+    final limitMb = prefs.get(UserPreferences.downloadStorageLimitMb);
+    final goAhead = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final l10n = AppLocalizations.of(dialogContext);
+        return AlertDialog(
+          title: Text(l10n.downloadWontFit),
+          content: Text(
+            l10n.downloadWontFitBody(formatBytes(needed), formatBytes(free)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(l10n.cancel),
+            ),
+            if (overLimit)
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(dialogContext, false);
+                  DownloadSettingsScreen.showStorageLimitPicker(
+                    context,
+                    prefs,
+                    limitMb,
+                  );
+                },
+                child: Text(l10n.downloadChangeLimit),
+              ),
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(l10n.downloadAnyway),
+            ),
+          ],
+        );
+      },
+    );
+    return goAhead ?? false;
   }
 
   static bool _supportsTranscoding(String? type) =>
@@ -766,7 +860,7 @@ class _DownloadButtonState extends State<_DownloadButton> {
   /// [qualities]. Size estimates cover [items] for batches. Null when the
   /// sheet is dismissed.
   /// [note] is shown once under the title, for callers where the choice has
-  /// a consequence worth stating.
+  /// a consequence worth stating. Choices that don't pass [fits] say so.
   static Future<DownloadQuality?> _pickQuality(
     BuildContext context,
     AggregatedItem item, {
@@ -775,6 +869,7 @@ class _DownloadButtonState extends State<_DownloadButton> {
     List<AggregatedItem> items = const [],
     String? note,
     Widget? header,
+    bool Function(DownloadQuality quality)? fits,
   }) {
     final isMulti = _isBatchType(item.type);
     final supportsTranscoding = isMulti || _supportsTranscoding(item.type);
@@ -811,6 +906,12 @@ class _DownloadButtonState extends State<_DownloadButton> {
           batchItems: batchItems,
         ),
     };
+    if (fits != null) {
+      final note = AppLocalizations.of(context).downloadWontFit;
+      for (final quality in availableQualities) {
+        if (!fits(quality)) subtitles[quality] = '${subtitles[quality]} • $note';
+      }
+    }
     if (PlatformDetection.isTV) {
       return showFocusRestoringModalBottomSheet<DownloadQuality>(
         context: context,

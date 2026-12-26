@@ -223,6 +223,8 @@ class _FakeClient implements MediaServerClient {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late OfflineDatabase db;
   late Directory tempDir;
   late UserPreferences prefs;
@@ -596,21 +598,22 @@ void main() {
     await _waitFor(() => repo.upsertCalls == 1);
     itemsApi.releaseParked.complete();
 
-    await _waitFor(() => service.activeDownloads['storage-b']?.error != null);
+    await _waitFor(() => service.waitReasonFor('storage-b') != null);
     expect(
-      service.activeDownloads['storage-b']?.error,
-      contains('Storage limit'),
-      reason: 'the second admission must fail against the reserved bytes',
+      service.waitReasonFor('storage-b'),
+      DownloadWait.storageLimit,
+      reason: 'the second admission must wait for the reserved bytes',
     );
     expect(
       service.activeDownloads['storage-a']?.isQueued,
       isTrue,
       reason: 'the admitted item is still preparing',
     );
-    await futureB;
 
+    // Item A fails and gives its bytes back, which lets item B in.
     repo.upsertGate.complete();
     await futureA;
+    await futureB;
     expect(
       service.activeDownloads.values.every((p) => p.error != null),
       isTrue,

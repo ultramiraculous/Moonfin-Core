@@ -25,6 +25,7 @@ import 'widgets/active_downloads_tab.dart';
 import 'widgets/saved_media_actions.dart';
 import 'widgets/saved_media_menu.dart';
 import 'widgets/saved_media_row.dart';
+import 'widgets/storage_shortage_banner.dart';
 import 'widgets/storage_strip.dart';
 
 enum SavedMediaSort { size, name, dateAdded }
@@ -265,6 +266,15 @@ class _DownloadsHomeState extends ConsumerState<DownloadsHome> {
                   onNavigateDown: () => _tabsFocusNode.requestFocus(),
                 ),
               ),
+              StorageShortageBanner(
+                onChangeLimit: () =>
+                    DownloadSettingsScreen.showStorageLimitPicker(
+                      context,
+                      ref.read(userPreferencesProvider),
+                      limitMb,
+                    ),
+                onFreeUpSpace: catalog.items.isEmpty ? null : _pickToDelete,
+              ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 child: SlidingPillTabs(
@@ -298,6 +308,14 @@ class _DownloadsHomeState extends ConsumerState<DownloadsHome> {
       ),
     );
   }
+
+  /// Everything saved, largest first, ready to select for deleting.
+  void _pickToDelete() => setState(() {
+    _tab = _SavedTabKind.all;
+    _sort = SavedMediaSort.size;
+    _selected.clear();
+    _selectMode = true;
+  });
 
   Widget _header(AppLocalizations l10n, List<DownloadedItem> items, int bytes) {
     final actions = <Widget>[

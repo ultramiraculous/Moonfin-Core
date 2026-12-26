@@ -9,6 +9,7 @@ import '../../../../data/services/download_service.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../../util/download_utils.dart';
 import '../../../../util/platform_detection.dart';
+import '../../../widgets/download_wait_label.dart';
 import '../../../widgets/focus/dpad_list_tile.dart';
 
 /// Downloads that failed, with a way to retry them, then the ones running or
@@ -179,7 +180,13 @@ class ActiveDownloadsTab extends StatelessWidget {
                       if (active[index].isQueued)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
-                          child: Text(l10n.queuedDownload, style: statusStyle),
+                          child: Text(
+                            queuedDownloadLabel(
+                              l10n,
+                              service.waitReasonFor(active[index].itemId),
+                            ),
+                            style: statusStyle,
+                          ),
                         ),
                     ],
                   ),
