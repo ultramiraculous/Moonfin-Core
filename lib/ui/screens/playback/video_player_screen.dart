@@ -5033,6 +5033,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         }
         final pos = _prefs.get(UserPreferences.loadingAnimationPosition);
         return Positioned.fill(
+          bottom: _pictureBottomInset,
           child: _withDisplayMatchFps((fps) {
             // While the TV switches to the video's rate, say so instead.
             final shown = fps == null
@@ -7335,6 +7336,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         GestureIndicatorPlacement.inverted;
     final alignmentX = inverted ? -0.85 : 0.85;
     return Positioned.fill(
+      bottom: _pictureBottomInset,
       child: AnimatedOpacity(
         opacity: _showVolumeOverlay ? 1.0 : 0.0,
         duration: const Duration(milliseconds: 200),
@@ -7362,6 +7364,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         GestureIndicatorPlacement.inverted;
     final alignmentX = inverted ? 0.85 : -0.85;
     return Positioned.fill(
+      bottom: _pictureBottomInset,
       child: AnimatedOpacity(
         opacity: _showBrightnessOverlay ? 1.0 : 0.0,
         duration: const Duration(milliseconds: 200),
@@ -7510,6 +7513,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final seconds = accum ~/ 1000;
     if (seconds <= 0) return const SizedBox.shrink();
     return Positioned.fill(
+      bottom: _pictureBottomInset,
       child: IgnorePointer(
         child: Align(
           alignment: isForward
