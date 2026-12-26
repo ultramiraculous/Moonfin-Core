@@ -260,7 +260,7 @@ class _PremiereDetailContentState extends State<PremiereDetailContent>
           height: heroHeight,
           child: _buildBackdrop(item),
         ),
-        if (landscape) DetailHold(child: foreground) else foreground,
+        DetailHold(child: foreground),
       ],
     );
 
@@ -283,7 +283,7 @@ class _PremiereDetailContentState extends State<PremiereDetailContent>
                   side.right,
                   0,
                 ),
-                child: s.child,
+                child: DetailHold(child: s.child),
               ),
           ],
         ),

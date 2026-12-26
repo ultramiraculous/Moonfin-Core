@@ -245,6 +245,7 @@ void main() {
       DetailScreenStyle.spotlight,
       DetailScreenStyle.nouveau,
       DetailScreenStyle.stage,
+      DetailScreenStyle.premiere,
       DetailScreenStyle.marquee,
     },
   };
