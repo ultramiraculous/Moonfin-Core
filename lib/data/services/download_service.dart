@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show max, min;
@@ -9,6 +8,8 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:get_it/get_it.dart';
 import 'package:path/path.dart' as p;
 import 'package:playback_core/playback_core.dart' show MediaStreamResolver;
@@ -207,25 +208,45 @@ bool downloadUsesTransmuxEngine({
     itemSupportsTranscodedDownload &&
     !serverNeedsLegacyTls;
 
-/// Headroom the free-space preflight keeps beyond the estimated download
-/// size, so a download can't run the volume down to its last bytes.
-const int _freeSpaceHeadroomBytes = 500 * 1024 * 1024;
+/// Why a queued download isn't starting yet.
+enum DownloadWait {
+  server,
+  wifi,
+  storageLimit,
+  deviceStorage;
+
+  bool get isStorage => this == storageLimit || this == deviceStorage;
+}
+
+/// Thrown by a download that has to go back to the queue. [bytes] is the room
+/// it needs when [reason] is storage.
+class _MustWaitException implements Exception {
+  const _MustWaitException(this.reason, {this.bytes = 0});
+
+  final DownloadWait reason;
+  final int bytes;
+}
 
 /// Disk-full error numbers as they appear in exception text: 28 ENOSPC,
 /// 122 Linux EDQUOT, 69 macOS EDQUOT, 112 Windows ERROR_DISK_FULL.
 final RegExp _diskFullErrno = RegExp(r'errno = (28|69|112|122)\b');
+
+/// Whether a raw engine failure description means the disk is full.
+@visibleForTesting
+bool looksLikeFullDisk(String description) {
+  final lower = description.toLowerCase();
+  return lower.contains('no space left on device') ||
+      lower.contains('disk quota exceeded') ||
+      lower.contains('insufficient space to store') ||
+      _diskFullErrno.hasMatch(description);
+}
 
 /// Maps a raw engine failure description onto an actionable message when it
 /// is a full disk, and returns it unchanged otherwise.
 @visibleForTesting
 String friendlyDownloadFailure(String? description) {
   final raw = description ?? 'Download failed';
-  final lower = raw.toLowerCase();
-  final looksFull =
-      lower.contains('no space left on device') ||
-      lower.contains('disk quota exceeded') ||
-      _diskFullErrno.hasMatch(raw);
-  if (looksFull) {
+  if (looksLikeFullDisk(raw)) {
     return 'The download disk is full. '
         'Free up space in the download location and retry.';
   }
@@ -318,6 +339,13 @@ class _QueuedDownload {
   final String? ownerId;
   final Completer<void> completer = Completer<void>();
 
+  /// Place in the queue, kept when the download has to go back to it.
+  int order = _nextOrder++;
+  static int _nextOrder = 1;
+
+  /// Whether the user was told this one is waiting for space.
+  bool spaceNoticeShown = false;
+
   /// The media sources are left out: they are the bulk of an item, and the
   /// download fetches them again when it starts.
   QueuedDownloadsCompanion toRow({
@@ -351,7 +379,8 @@ class _QueuedDownload {
     row.mediaSourceId,
     row.audioStreamIndex,
     ownerId: row.ownerId,
-  );
+  )..spaceNoticeShown =
+      row.status == QueuedDownloadStatus.waiting && row.errorMessage != null;
 }
 
 class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
@@ -429,7 +458,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
 
   bool _cancelAllRequested = false;
 
-  final Queue<_QueuedDownload> _pendingDownloads = Queue<_QueuedDownload>();
+  final List<_QueuedDownload> _pendingDownloads = [];
   final Map<String, _QueuedDownload> _pendingDownloadByItemId = {};
   var _runningDownloadCount = 0;
   var _isDrainingDownloadQueue = false;
@@ -437,9 +466,17 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// Items past the queue that have no downloads row yet.
   final Set<String> _preparing = {};
 
-  /// Holds a restored queue until the server can be reached.
+  /// Holds the queue until the server can be reached on an allowed network.
+  /// The reason is null until a restored queue's first check answers.
   bool _queueHeld = false;
+  DownloadWait? _holdReason;
   ConnectivityService? _heldOn;
+
+  /// Queued items that don't fit, with the room each needs. The rest of the
+  /// queue goes on without them.
+  final Map<String, _MustWaitException> _waitingForSpace = {};
+  StreamSubscription<int>? _storageUsedSub;
+  AppLifecycleListener? _resumeListener;
 
   /// Set once another instance takes over, which then owns the saved queue.
   bool _replaced = false;
@@ -459,7 +496,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   /// Estimated bytes of downloads that passed the storage check but have not
   /// committed a file size yet, keyed by itemId. Counted by
   /// [_checkStorageLimit] so concurrently admitted items cannot each pass
-  /// against the same committed-usage baseline.
+  /// against the same committed-usage baseline. See [_reserveStorage].
   final Map<String, int> _reservedStorageBytes = {};
 
   int _totalQueued = 0;
@@ -662,6 +699,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
 
   void _onPreferencesChanged() {
     if (_queueHeld) unawaited(_releaseQueueIfReachable());
+    unawaited(_startWhatFits());
     _drainDownloadQueue();
     _configureNativeDownloadConcurrency();
   }
@@ -846,37 +884,239 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   }
 
   Future<void> _startRestoredQueue() async {
-    if (GetIt.instance.isRegistered<ConnectivityService>()) {
-      final connectivity = GetIt.instance<ConnectivityService>();
-      _heldOn = connectivity..addListener(_releaseQueueIfReachable);
-      try {
-        await connectivity.recheckNow();
-      } catch (_) {}
-    }
+    _holdQueue(null);
+    try {
+      await _connectivity?.recheckNow();
+    } catch (_) {}
     await _releaseQueueIfReachable();
   }
 
+  ConnectivityService? get _connectivity =>
+      GetIt.instance.isRegistered<ConnectivityService>()
+      ? GetIt.instance<ConnectivityService>()
+      : null;
+
+  void _holdQueue(DownloadWait? reason) {
+    if (_replaced) return;
+    if (reason != null && reason != _holdReason) {
+      ServerLog.downloads('Queue waiting (${reason.name})');
+    }
+    _queueHeld = true;
+    _holdReason = reason;
+    _heldOn ??= _connectivity?..addListener(_releaseQueueIfReachable);
+    notifyListeners();
+  }
+
   Future<void> _releaseQueueIfReachable() async {
-    if (!_queueHeld || !(_heldOn?.canReachServer ?? true)) return;
-    if (!await _checkWifiPolicy() || !_queueHeld) return;
+    if (!_queueHeld) return;
+    if (!(_heldOn?.canReachServer ?? true)) {
+      _holdQueue(DownloadWait.server);
+      return;
+    }
+    final allowed = await _checkWifiPolicy();
+    if (!_queueHeld) return;
+    if (!allowed) {
+      _holdQueue(DownloadWait.wifi);
+      return;
+    }
     _stopHoldingQueue();
-    ServerLog.downloads('Server reachable, starting the restored queue');
+    ServerLog.downloads('Queue continuing');
+    notifyListeners();
     _drainDownloadQueue();
   }
 
   void _stopHoldingQueue() {
     _queueHeld = false;
+    _holdReason = null;
     _heldOn?.removeListener(_releaseQueueIfReachable);
     _heldOn = null;
+  }
+
+  /// Why [itemId] is waiting, or null when it isn't queued or is only waiting
+  /// its turn.
+  DownloadWait? waitReasonFor(String itemId) {
+    if (!_pendingDownloadByItemId.containsKey(itemId)) return null;
+    return _waitingForSpace[itemId]?.reason ??
+        (_queueHeld ? _holdReason : null);
+  }
+
+  /// How many downloads don't fit, and what they ran into. Null when none.
+  ({int count, DownloadWait reason})? get storageShortage {
+    if (_waitingForSpace.isEmpty) return null;
+    final deviceFull = _waitingForSpace.values.any(
+      (wait) => wait.reason == DownloadWait.deviceStorage,
+    );
+    return (
+      count: _waitingForSpace.length,
+      reason: deviceFull
+          ? DownloadWait.deviceStorage
+          : DownloadWait.storageLimit,
+    );
+  }
+
+  /// Returns a download that can't run now to its place in the queue.
+  void _putBack(_QueuedDownload queued, _MustWaitException wait) {
+    final itemId = queued.item.id;
+    ServerLog.downloads('$itemId back in the queue (${wait.reason.name})');
+    _updateSavedQueue(
+      itemId,
+      QueuedDownloadStatus.waiting,
+      error: queued.spaceNoticeShown ? wait.reason.name : null,
+    );
+    if (_replaced) {
+      _activeDownloads.remove(itemId);
+      if (!queued.completer.isCompleted) queued.completer.complete();
+      return;
+    }
+    if (wait.reason.isStorage) {
+      _waitingForSpace[itemId] = wait;
+      _watchForSpace();
+    } else {
+      _holdQueue(wait.reason);
+    }
+    _enqueue(queued);
+    if (_activeDownloads.values.every((d) => !d.isInFlight || d.isQueued)) {
+      unawaited(_notificationService.dismiss());
+    }
+  }
+
+  /// Looks for room again whenever saved files change or the app comes back
+  /// to the front, for as long as something is waiting for it.
+  void _watchForSpace() {
+    if (_waitingForSpace.isEmpty) {
+      unawaited(_storageUsedSub?.cancel());
+      _storageUsedSub = null;
+      _resumeListener?.dispose();
+      _resumeListener = null;
+      return;
+    }
+    _storageUsedSub ??= _offlineRepo
+        .watchTotalStorageUsed()
+        .distinct()
+        .skip(1)
+        .listen((_) => unawaited(_startWhatFits()));
+    _resumeListener ??= AppLifecycleListener(
+      onResume: () => unawaited(_startWhatFits()),
+    );
+  }
+
+  /// Starts the downloads waiting for space that fit now, in queue order.
+  Future<void> _startWhatFits() async {
+    if (_waitingForSpace.isEmpty) return;
+    var room = await storageHeadroomBytes();
+    var released = false;
+    for (final queued in _pendingDownloads) {
+      final wait = _waitingForSpace[queued.item.id];
+      if (wait == null) continue;
+      if (room != null) {
+        if (wait.bytes >= room) continue;
+        room -= wait.bytes;
+      }
+      _waitingForSpace.remove(queued.item.id);
+      queued.spaceNoticeShown = false;
+      released = true;
+    }
+    if (!released) return;
+    _watchForSpace();
+    notifyListeners();
+    _drainDownloadQueue();
+  }
+
+  /// Says once that downloads are waiting for space, after the rest of the
+  /// queue has been tried so the count is right. A message in the app while it
+  /// is open, and a notification otherwise.
+  void _showSpaceNotice() {
+    final shortage = storageShortage;
+    if (shortage == null || _preparing.isNotEmpty) return;
+    if (_pendingDownloads.length > _waitingForSpace.length) return;
+    final untold = _pendingDownloads.where((d) => !d.spaceNoticeShown).toList();
+    if (untold.isEmpty) return;
+    for (final queued in untold) {
+      queued.spaceNoticeShown = true;
+      _updateSavedQueue(
+        queued.item.id,
+        QueuedDownloadStatus.waiting,
+        error: _waitingForSpace[queued.item.id]!.reason.name,
+      );
+    }
+    final l10n = currentAppLocalizations();
+    final title = shortage.reason == DownloadWait.storageLimit
+        ? l10n.downloadStorageLimitTitle
+        : l10n.autoDownloadStorageFull;
+    final body = l10n.downloadsWaitingForSpace(shortage.count);
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      _emitError('$title. $body');
+    } else {
+      unawaited(_notificationService.showWaitingForSpace(title, body));
+    }
+  }
+
+  /// Whether a failed download should go back to the queue: the disk filled
+  /// up, or the server or the allowed network went away. Null when the
+  /// failure is the download's own.
+  Future<DownloadWait?> _waitAfterFailure(Object error) async {
+    if (_isFullDisk(error)) return DownloadWait.deviceStorage;
+    if (error is DioException) {
+      final status = error.response?.statusCode;
+      if (status != null && status < 500) return null;
+    }
+    if (await _serverIsGone()) return DownloadWait.server;
+    return await _checkWifiPolicy() ? null : DownloadWait.wifi;
+  }
+
+  bool _isFullDisk(Object error) => looksLikeFullDisk(
+    error is DioException ? '${error.message} ${error.error}' : '$error',
+  );
+
+  Future<bool> _serverIsGone() async {
+    final connectivity = _connectivity;
+    if (connectivity == null) return false;
+    try {
+      await connectivity.recheckNow();
+    } catch (_) {}
+    return !connectivity.canReachServer;
+  }
+
+  /// Clears what a cut-off transfer left, before it goes back to the queue.
+  /// A finished copy of the item is left alone.
+  Future<void> _discardUnfinished(String itemId, String? savePath) async {
+    if (savePath != null) {
+      try {
+        await _deleteFileArtifacts(savePath);
+      } catch (_) {}
+    }
+    final row = await _offlineRepo.getItem(itemId);
+    if (row?.downloadStatus == 1) await _offlineRepo.deleteItem(itemId);
+  }
+
+  /// The wait for a transfer that filled the disk. It was let in on an
+  /// estimate, so it needs clearly more room than there is now.
+  Future<_MustWaitException> _waitForMoreSpace(
+    String itemId,
+    int estimatedBytes,
+  ) async {
+    _reservedStorageBytes.remove(itemId);
+    final room = await storageHeadroomBytes() ?? 0;
+    return _MustWaitException(
+      DownloadWait.deviceStorage,
+      bytes: max(estimatedBytes, room + _freeSpaceMargin),
+    );
   }
 
   void _drainDownloadQueue() {
     if (_isDrainingDownloadQueue || _cancelAllRequested || _queueHeld) return;
     _isDrainingDownloadQueue = true;
     try {
-      while (_runningDownloadCount < _maximumConcurrentDownloads &&
-          _pendingDownloads.isNotEmpty) {
-        final queued = _pendingDownloads.removeFirst();
+      while (_runningDownloadCount < _maximumConcurrentDownloads) {
+        final next = _pendingDownloads.indexWhere(
+          (queued) => !_waitingForSpace.containsKey(queued.item.id),
+        );
+        if (next < 0) break;
+        if (!(_connectivity?.canReachServer ?? true)) {
+          _holdQueue(DownloadWait.server);
+          break;
+        }
+        final queued = _pendingDownloads.removeAt(next);
         _pendingDownloadByItemId.remove(queued.item.id);
         _runningDownloadCount++;
         unawaited(_runQueuedDownload(queued));
@@ -891,7 +1131,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     // the transfer starts, so cancelDownload works throughout the
     // preparation window (metadata fetch, limit checks, path setup). A
     // cancelled leftover token from a previous attempt is replaced.
-    _cancelTokens[queued.item.id] = CancelToken();
+    final cancelToken = _cancelTokens[queued.item.id] = CancelToken();
+    _MustWaitException? putBack;
     _preparing.add(queued.item.id);
     ServerLog.downloads('${queued.item.id} starting');
     try {
@@ -903,6 +1144,14 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         audioStreamIndex: queued.audioStreamIndex,
       );
       if (!queued.completer.isCompleted) queued.completer.complete();
+    } on _MustWaitException catch (wait) {
+      _cancelTokens.remove(queued.item.id);
+      if (cancelToken.isCancelled) {
+        _activeDownloads.remove(queued.item.id);
+        if (!queued.completer.isCompleted) queued.completer.complete();
+      } else {
+        putBack = wait;
+      }
     } catch (error, stackTrace) {
       // If the attempt escaped before creating its real progress entry, the
       // queued placeholder would be orphaned: uncancellable and unretryable.
@@ -931,10 +1180,16 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     } finally {
       final neverStarted = _preparing.remove(queued.item.id);
       _transferring.remove(_queueKey(queued.item.id));
-      if (!neverStarted || !_replaced) _settleSavedQueue(queued.item.id);
       _reservedStorageBytes.remove(queued.item.id);
       _runningDownloadCount--;
+      if (putBack != null) {
+        _putBack(queued, putBack);
+      } else {
+        if (!neverStarted || !_replaced) _settleSavedQueue(queued.item.id);
+        unawaited(_startWhatFits());
+      }
       _drainDownloadQueue();
+      _showSpaceNotice();
     }
   }
 
@@ -1001,11 +1256,15 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         !entry.value.isComplete &&
         entry.value.error == null &&
         !(_queueHeld && _pendingDownloadByItemId.containsKey(entry.key)) &&
+        !_waitingForSpace.containsKey(entry.key) &&
         (_pluginContexts[entry.key]?.currentTaskId.isEmpty ?? true),
   );
 
-  /// Kept free on the device, so a download never fills the volume.
-  static const _freeSpaceMargin = 200 * 1024 * 1024;
+  /// Kept free on the device, so a download never fills the volume. No less
+  /// than [BackgroundDownloadCoordinator.freeSpaceMarginMb], or the plugin
+  /// would stop a transfer that was let in here.
+  static const _freeSpaceMargin =
+      BackgroundDownloadCoordinator.freeSpaceMarginMb * 1024 * 1024;
 
   /// Bytes admitted but not yet committed count against every budget, or
   /// several concurrently starting downloads could each pass the check
@@ -1013,10 +1272,23 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
   int get _reservedBytes =>
       _reservedStorageBytes.values.fold<int>(0, (sum, bytes) => sum + bytes);
 
+  /// The part of [_reservedBytes] that isn't on the disk yet.
+  int get _unwrittenReservedBytes => _reservedStorageBytes.entries.fold<int>(
+    0,
+    (sum, entry) =>
+        sum +
+        max(
+          0,
+          entry.value - (_activeDownloads[entry.key]?.bytesReceived ?? 0),
+        ),
+  );
+
   Future<int?> _deviceFreeBytes() async {
     try {
       final root = await _storagePath.getOfflineRoot();
-      final free = await DeviceStorage.instance.freeBytes(root.path);
+      final free =
+          await DeviceStorage.instance.freeBytes(root.path) ??
+          await availableDiskSpaceBytes(root.path);
       debugPrint('[DownloadService] free space at ${root.path}: $free');
       return free;
     } catch (e) {
@@ -1038,7 +1310,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
     final free = await _deviceFreeBytes();
     if (free != null) {
-      final onDevice = free - _freeSpaceMargin - reserved;
+      final onDevice = free - _freeSpaceMargin - _unwrittenReservedBytes;
       headroom = headroom == null ? onDevice : min(headroom, onDevice);
     }
     debugPrint(
@@ -1048,29 +1320,41 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     return headroom?.clamp(0, 1 << 62);
   }
 
-  /// Why [estimatedBytes] more cannot be downloaded right now, or null.
-  Future<String?> _storageRefusal(int estimatedBytes) async {
-    final l10n = currentAppLocalizations();
+  /// What stops [estimatedBytes] more from being downloaded now, or null.
+  Future<DownloadWait?> _storageRefusal(int estimatedBytes) async {
     if (!await _checkStorageLimit(estimatedBytes)) {
-      return l10n.downloadStorageLimitReached;
+      return DownloadWait.storageLimit;
     }
     final free = await _deviceFreeBytes();
     debugPrint('[DownloadService] admit ${formatBytes(estimatedBytes)}? free=$free');
     if (free != null &&
-        estimatedBytes + _reservedBytes + _freeSpaceMargin > free) {
-      return l10n.downloadNotEnoughStorage(
-        formatBytes(estimatedBytes),
-        formatBytes(free),
-      );
+        estimatedBytes + _unwrittenReservedBytes + _freeSpaceMargin > free) {
+      return DownloadWait.deviceStorage;
     }
     return null;
   }
+
+  /// Sets [bytes] aside for a download, or says what stops it. Downloads
+  /// starting together are checked one at a time, each counting the last.
+  Future<DownloadWait?> _reserveStorage(String itemId, int bytes) {
+    final check = _storageCheck.then((_) async {
+      final refusal = await _storageRefusal(bytes);
+      if (refusal == null) _reservedStorageBytes[itemId] = bytes;
+      return refusal;
+    });
+    _storageCheck = check.then((_) {}, onError: (_) {});
+    return check;
+  }
+
+  Future<void> _storageCheck = Future.value();
 
   Future<bool> _checkWifiPolicy() async {
     if (!_prefs.get(UserPreferences.downloadWifiOnly)) return true;
     if (PlatformDetection.isAppleTV) return true;
     final results = await Connectivity().checkConnectivity();
-    return results.any((r) => r == ConnectivityResult.wifi);
+    return results.any(
+      (r) => r == ConnectivityResult.wifi || r == ConnectivityResult.ethernet,
+    );
   }
 
   Future<bool> _checkStorageLimit(int estimatedBytes) async {
@@ -1770,7 +2054,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       throw DioException(
         type: DioExceptionType.unknown,
         requestOptions: RequestOptions(path: url),
-        message: friendlyDownloadFailure(e.message),
+        message: e.message,
       );
     }
   }
@@ -1923,7 +2207,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
             ? DioExceptionType.badResponse
             : DioExceptionType.unknown,
         requestOptions: RequestOptions(path: url),
-        message: friendlyDownloadFailure(update.exception?.description),
+        message: update.exception?.description,
         response: hasStatus
             ? Response(
                 requestOptions: RequestOptions(path: url),
@@ -2162,7 +2446,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     DownloadQuality quality,
     DioException error,
   ) {
-    if (error.type == DioExceptionType.cancel) {
+    if (error.type == DioExceptionType.cancel || _isFullDisk(error)) {
       return false;
     }
 
@@ -2605,6 +2889,9 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         rawData: data,
       );
     } catch (_) {
+      if (!PlatformDetection.isWeb && await _serverIsGone()) {
+        throw const _MustWaitException(DownloadWait.server);
+      }
       if (item.mediaSources.isNotEmpty) return item;
       rethrow;
     }
@@ -2693,7 +2980,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final item = queued.item;
     _sources[item.id] = queued.source;
     _pendingDownloadByItemId[item.id] = queued;
-    _pendingDownloads.addLast(queued);
+    final place = _pendingDownloads.indexWhere(
+      (other) => other.order > queued.order,
+    );
+    _pendingDownloads.insert(
+      place < 0 ? _pendingDownloads.length : place,
+      queued,
+    );
     // List the queued item immediately so download lists can show (and
     // cancel) it while it waits for a free concurrency slot. The real
     // progress entry replaces this placeholder once the transfer starts.
@@ -2822,25 +3115,31 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           transferQuality,
           destinationOnRemovableStorage: destinationOnRemovableStorage,
         );
+    bool pluginReportsFailures() =>
+        pluginOwnsNotifications() &&
+        BackgroundDownloadCoordinator.reportsFailures;
     Timer? activityHeartbeat;
     String? activityPlaySessionId;
     String? activityMediaSourceId;
     var activityResumeTicks = 0;
 
     if (!await _checkWifiPolicy()) {
-      _activeDownloads[item.id] = DownloadProgress(
-        itemId: item.id,
-        fileName: item.name,
-        error: 'WiFi-only mode enabled. Connect to WiFi to download.',
-        quality: quality,
-      );
-      _emitError(
-        '${item.name}: WiFi-only mode enabled. Connect to WiFi to download.',
-      );
-      notifyListeners();
-      return;
+      throw const _MustWaitException(DownloadWait.wifi);
     }
     if (preparationCancelled()) return;
+
+    var neededBytes = 0;
+
+    /// Sends the download back to the queue unless the failure is its own.
+    Future<void> waitInstead(Object error) async {
+      final reason = await _waitAfterFailure(error);
+      if (reason == null || cancelToken.isCancelled) return;
+      await _discardUnfinished(item.id, savePath);
+      if (serverTicket != null) _forgetOnServer([item.id]);
+      throw reason.isStorage
+          ? await _waitForMoreSpace(item.id, neededBytes)
+          : _MustWaitException(reason);
+    }
 
     try {
       final fullItem = withPreferredMediaSource(
@@ -2848,44 +3147,17 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         mediaSourceId,
       );
       if (preparationCancelled()) return;
+      // Before anything that notifies: iOS drops notifications, the plugin's
+      // included, until the user has answered the permission prompt.
+      await _notificationService.requestPermissionIfNeeded();
+      if (preparationCancelled()) return;
       final estimatedSize = estimateDownloadSizeBytes(fullItem, quality);
-      final refusal = await _storageRefusal(estimatedSize);
+      neededBytes = estimatedSize;
+      final refusal = await _reserveStorage(item.id, estimatedSize);
       if (refusal != null) {
-        _activeDownloads[item.id] = DownloadProgress(
-          itemId: item.id,
-          fileName: item.name,
-          error: refusal,
-          quality: quality,
-        );
-        _emitError('${item.name}: $refusal');
-        // Nothing reaches the native engine, so no notification would come
-        // from there. Say it here, for a queue nobody is watching.
-        unawaited(_notifyDownloadError(_notificationLabel(item), refusal));
-        notifyListeners();
-        return;
+        throw _MustWaitException(refusal, bytes: estimatedSize);
       }
       final downloadsDir = await _storagePath.getOfflineRoot();
-      if (PlatformDetection.isDesktop || PlatformDetection.isAndroid) {
-        final free = await availableDiskSpaceBytes(downloadsDir.path);
-        // Staging and destination share the root's volume, so one check
-        // covers both. An unknown size still requires the headroom.
-        if (free != null && free < estimatedSize + _freeSpaceHeadroomBytes) {
-          final message =
-              'Not enough free space in ${downloadsDir.path}. '
-              'Needs about ${formatBytes(estimatedSize + _freeSpaceHeadroomBytes)}, '
-              '${formatBytes(free)} available.';
-          _activeDownloads[item.id] = DownloadProgress(
-            itemId: item.id,
-            fileName: item.name,
-            error: message,
-            quality: quality,
-          );
-          _emitError('${item.name}: $message');
-          notifyListeners();
-          return;
-        }
-      }
-      _reservedStorageBytes[item.id] = estimatedSize;
       final subFolder = _buildSubFolder(fullItem);
       final fileName = _buildFileName(fullItem, quality);
       late final Directory dir;
@@ -2991,10 +3263,6 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         ),
         serverNeedsLegacyTls: _serverNeedsLegacyTls,
       );
-
-      // Before the first transfer: iOS drops notifications, the plugin's
-      // included, until the user has answered the permission prompt.
-      await _notificationService.requestPermissionIfNeeded();
 
       _activeDownloads[item.id] = DownloadProgress(
         itemId: item.id,
@@ -3204,7 +3472,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         // The fallbacks are Jellyfin's own URLs. A server-prepared file has
         // no other address.
         if (serverTicket != null ||
-            !_shouldRetryWithFallback(fullItem, quality, e)) {
+            !_shouldRetryWithFallback(fullItem, quality, e) ||
+            (e.response == null && await _serverIsGone())) {
           rethrow;
         }
 
@@ -3214,7 +3483,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         }
         downloadResponse = fallbackResponse;
       } on TimeoutException {
-        if (serverTicket != null) rethrow;
+        if (serverTicket != null || await _serverIsGone()) rethrow;
         final fallbackResponse = await tryFallbackDownload();
         if (fallbackResponse == null) {
           rethrow;
@@ -3288,6 +3557,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           serverTicket: serverTicket,
         ),
       );
+    } on _MustWaitException {
+      rethrow;
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel && !_isGuardTimeoutCancel(e)) {
         _activeDownloads.remove(item.id);
@@ -3301,6 +3572,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         await _notificationService.dismiss();
         if (serverTicket != null) _forgetOnServer([item.id]);
       } else {
+        await waitInstead(e);
         final friendlyError = _friendlyDioError(e);
         if (savePath != null) {
           await _deleteFileArtifacts(savePath);
@@ -3316,12 +3588,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
           3,
           error: friendlyError,
         );
-        if (!pluginOwnsNotifications()) {
+        if (!pluginReportsFailures()) {
           await _notifyDownloadError(item.name, friendlyError);
         }
         _emitError('${item.name}: $friendlyError');
       }
     } on TimeoutException catch (e) {
+      await waitInstead(e);
       final friendlyError = _friendlyGenericError(e);
       if (savePath != null) {
         await _deleteFileArtifacts(savePath);
@@ -3333,11 +3606,12 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         quality: quality,
       );
       await _offlineRepo.updateDownloadStatus(item.id, 3, error: friendlyError);
-      if (!pluginOwnsNotifications()) {
+      if (!pluginReportsFailures()) {
         await _notifyDownloadError(item.name, friendlyError);
       }
       _emitError('${item.name}: $friendlyError');
     } catch (e) {
+      await waitInstead(e);
       final friendlyError = e is PathAccessException
           ? 'Cannot write to download folder. '
                 'Please reset the download location in Settings → Downloads, '
@@ -3353,7 +3627,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         quality: quality,
       );
       await _offlineRepo.updateDownloadStatus(item.id, 3, error: friendlyError);
-      if (!pluginOwnsNotifications()) {
+      if (!pluginReportsFailures()) {
         await _notifyDownloadError(item.name, friendlyError);
       }
       _emitError('${item.name}: $friendlyError');
@@ -4278,6 +4552,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     final pending = _pendingDownloadByItemId.remove(itemId);
     if (pending != null) {
       _pendingDownloads.remove(pending);
+      _waitingForSpace.remove(itemId);
+      _watchForSpace();
       final progress = _activeDownloads[itemId];
       if (progress != null && progress.isQueued) {
         _activeDownloads.remove(itemId);
@@ -4321,6 +4597,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
     _pendingDownloads.clear();
     _pendingDownloadByItemId.clear();
+    _waitingForSpace.clear();
+    _watchForSpace();
   }
 
   void cancelAll() {
@@ -4591,7 +4869,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
 
   /// Transfers the plugin would revive after a kill, refused now when the
   /// rest of the file cannot fit, so no "Downloading" ever shows for them.
-  /// Returns the item ids refused; their rows are marked failed.
+  /// Returns the item ids refused. Those in the saved queue go back to wait,
+  /// and the rest are marked failed.
   Future<Set<String>> _refuseKilledTasksThatCannotFit(
     Map<String, bgd.TaskRecord> records,
   ) async {
@@ -4615,11 +4894,28 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       await bgd.FileDownloader().database.deleteRecordWithId(
         record.task.taskId,
       );
-      await _offlineRepo.updateDownloadStatus(entry.key, 3, error: refusal);
-      final label = record.task.displayName;
-      _emitError('$label: $refusal');
-      unawaited(_notifyDownloadError(label, refusal));
       refused.add(entry.key);
+      final queued = await _offlineRepo.getQueuedDownload(
+        serverId: _serverId,
+        userId: _userId,
+        itemId: entry.key,
+      );
+      if (queued != null) {
+        // Its place in the saved queue brings it back to wait for space.
+        await _discardUnfinished(entry.key, _savePathForTask(record.task));
+        continue;
+      }
+      final l10n = currentAppLocalizations();
+      final message = refusal == DownloadWait.storageLimit
+          ? l10n.downloadStorageLimitReached
+          : l10n.downloadNotEnoughStorage(
+              formatBytes(remaining),
+              formatBytes(await _deviceFreeBytes() ?? 0),
+            );
+      await _offlineRepo.updateDownloadStatus(entry.key, 3, error: message);
+      final label = record.task.displayName;
+      _emitError('$label: $message');
+      unawaited(_notifyDownloadError(label, message));
     }
     return refused;
   }
@@ -4754,6 +5050,8 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
             _activeDownloads.remove(itemId);
             if (cutOff && await retryDownload(itemId)) return;
             await _offlineRepo.deleteItem(itemId);
+          } else if (!cutOff && await _putAdoptedBack(itemId, savePath, e)) {
+            return;
           } else {
             final message = cutOff
                 ? _interruptedTranscode
@@ -4767,15 +5065,48 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
               error: message,
               quality: quality,
             );
-            if (!cutOff) _emitError('${row.name}: $message');
+            if (!cutOff) {
+              if (!BackgroundDownloadCoordinator.reportsFailures) {
+                unawaited(_notifyDownloadError(row.name, message));
+              }
+              _emitError('${row.name}: $message');
+            }
           }
           _settleSavedQueue(itemId);
           notifyListeners();
         })
         .whenComplete(() {
           _runningDownloadCount--;
+          unawaited(_startWhatFits());
           _drainDownloadQueue();
+          _showSpaceNotice();
         });
+  }
+
+  /// Returns a transfer from the last run to the front of the queue when it
+  /// stopped for something that can pass. False when it failed for good.
+  Future<bool> _putAdoptedBack(
+    String itemId,
+    String savePath,
+    Object error,
+  ) async {
+    final reason = await _waitAfterFailure(error);
+    if (reason == null) return false;
+    await _queueWrites;
+    final row = await _offlineRepo.getQueuedDownload(
+      serverId: _serverId,
+      userId: _userId,
+      itemId: itemId,
+    );
+    if (row == null) return false;
+    await _discardUnfinished(itemId, savePath);
+    _putBack(
+      _QueuedDownload.fromRow(row)..order = 0,
+      reason.isStorage
+          ? await _waitForMoreSpace(itemId, 0)
+          : _MustWaitException(reason),
+    );
+    return true;
   }
 
   /// Detaches app-lifetime listeners when this instance is replaced after a

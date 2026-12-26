@@ -164,6 +164,12 @@ class DownloadNotificationService {
     );
   }
 
+  /// Queued downloads that don't fit. Each new notice replaces the last.
+  Future<void> showWaitingForSpace(String title, String body) async {
+    if (!_initialized) return;
+    await _showSimple(_storageNotificationId, title, body);
+  }
+
   /// Says whether the message actually reached a notification. A device with
   /// notifications switched off or never initialized answers false, and the
   /// caller then has to put the message somewhere the user will still see it.

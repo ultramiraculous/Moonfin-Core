@@ -1080,7 +1080,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
       final label = progress.isFinalizing
           ? l10n.finalizingDownload
           : progress.isQueued
-          ? l10n.queuedDownload
+          ? queuedDownloadLabel(l10n, downloadService?.waitReasonFor(item.id))
           : progress.progress >= 0
           ? '${(progress.progress * 100).toInt()}%'
           : progress.bytesReceived > 0
@@ -1097,9 +1097,9 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
 
     if (batch != null) {
       return _DetailActionButton(
-        label: _DownloadButtonState._batchLabel(batch),
+        label: _DownloadButtonState._batchLabel(l10n, downloadService!, batch),
         icon: Icons.close,
-        onPressed: () => downloadService!.cancelBatch(item.id),
+        onPressed: () => downloadService.cancelBatch(item.id),
         isActive: true,
         activeColor: AppColorScheme.accent,
       );

@@ -17102,6 +17102,55 @@
     "@downloadStorageLimitReached": {
         "description": "Error shown when a download would exceed the storage limit set in the download settings"
     },
+    "downloadStorageLimitTitle": "Storage limit reached",
+    "@downloadStorageLimitTitle": {
+        "description": "Title of the banner and notification shown when queued downloads don't fit in the storage limit set in the download settings"
+    },
+    "downloadsWaitingForSpace": "{count, plural, =1{1 download is waiting for space} other{{count} downloads are waiting for space}}",
+    "@downloadsWaitingForSpace": {
+        "description": "How many queued downloads don't fit and will start once there is room",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "downloadWaitingForSpace": "Waiting for space",
+    "@downloadWaitingForSpace": {
+        "description": "Status of a queued download that doesn't fit yet"
+    },
+    "downloadWaitingForServer": "Waiting for the server",
+    "@downloadWaitingForServer": {
+        "description": "Status of a queued download while the server can't be reached"
+    },
+    "downloadChangeLimit": "Change limit",
+    "@downloadChangeLimit": {
+        "description": "Button that opens the download storage limit setting"
+    },
+    "downloadFreeUpSpace": "Free up space",
+    "@downloadFreeUpSpace": {
+        "description": "Button that opens the saved media list to pick downloads to delete"
+    },
+    "downloadAnyway": "Download anyway",
+    "@downloadAnyway": {
+        "description": "Button that queues a download that doesn't fit in the space left"
+    },
+    "downloadWontFit": "Not enough space",
+    "@downloadWontFit": {
+        "description": "Added to a quality option in the download sheet when its size doesn't fit in the space left"
+    },
+    "downloadWontFitBody": "This needs about {needed}, and {free} is available. What doesn't fit will wait until there is space.",
+    "@downloadWontFitBody": {
+        "description": "Asks before queueing a download that is larger than the space left",
+        "placeholders": {
+            "needed": {
+                "type": "String"
+            },
+            "free": {
+                "type": "String"
+            }
+        }
+    },
     "downloadNotEnoughStorage": "Not enough storage: {needed} needed, {free} free",
     "@downloadNotEnoughStorage": {
         "description": "Error shown when a download would not fit on the device; needed and free are formatted sizes",

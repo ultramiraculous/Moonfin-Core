@@ -16,6 +16,11 @@ class _FakeDownloadService extends ChangeNotifier implements DownloadService {
   final List<String> retried = [];
   final List<String> dismissed = [];
 
+  final Map<String, DownloadWait> waits = {};
+
+  @override
+  DownloadWait? waitReasonFor(String itemId) => waits[itemId];
+
   @override
   bool get isBatchDownloading => false;
 
@@ -50,9 +55,10 @@ void main() {
 
   Future<_FakeDownloadService> pumpTab(
     WidgetTester tester,
-    List<DownloadProgress> downloads,
-  ) async {
-    final service = _FakeDownloadService(downloads);
+    List<DownloadProgress> downloads, {
+    Map<String, DownloadWait> waits = const {},
+  }) async {
+    final service = _FakeDownloadService(downloads)..waits.addAll(waits);
     GetIt.instance.registerSingleton<DownloadService>(service);
     await tester.pumpWidget(
       MaterialApp(
@@ -94,6 +100,25 @@ void main() {
     expect(find.text('Cancel'), findsOneWidget);
     await tester.tap(find.text('Retry all'));
     expect(service.retried, ['1', '3']);
+  });
+
+  testWidgets('a queued download says what it is waiting for', (tester) async {
+    DownloadProgress queued(String id) =>
+        DownloadProgress(itemId: id, fileName: 'Episode $id', isQueued: true);
+    await pumpTab(
+      tester,
+      [for (final id in ['1', '2', '3', '4']) queued(id)],
+      waits: {
+        '1': DownloadWait.storageLimit,
+        '2': DownloadWait.server,
+        '3': DownloadWait.wifi,
+      },
+    );
+
+    expect(find.text('Waiting for space'), findsOneWidget);
+    expect(find.text('Waiting for the server'), findsOneWidget);
+    expect(find.text('Waiting for WiFi'), findsOneWidget);
+    expect(find.text('Queued'), findsOneWidget);
   });
 
   testWidgets('a remote gets the same choices from a dialog', (tester) async {

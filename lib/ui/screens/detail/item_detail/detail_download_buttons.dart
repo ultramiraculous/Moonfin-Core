@@ -228,7 +228,10 @@ class _DownloadButtonState extends State<_DownloadButton> {
           final label = progress.isFinalizing
               ? AppLocalizations.of(context).finalizingDownload
               : progress.isQueued
-              ? AppLocalizations.of(context).queuedDownload
+              ? queuedDownloadLabel(
+                  AppLocalizations.of(context),
+                  downloadService.waitReasonFor(item.id),
+                )
               : progress.progress >= 0
               ? '${(progress.progress * 100).toInt()}%'
               : progress.bytesReceived > 0
@@ -245,7 +248,11 @@ class _DownloadButtonState extends State<_DownloadButton> {
 
         if (batch != null) {
           return wire(
-            label: _batchLabel(batch),
+            label: _batchLabel(
+              AppLocalizations.of(context),
+              downloadService,
+              batch,
+            ),
             icon: Icons.close,
             onPressed: () => downloadService.cancelBatch(item.id),
             isActive: true,
@@ -292,9 +299,18 @@ class _DownloadButtonState extends State<_DownloadButton> {
   static bool _isBatchType(String? type) =>
       type == 'Season' || type == 'Series' || type == 'BoxSet';
 
-  /// "2/5 · 40%": the item in progress and, when known, its percentage.
-  static String _batchLabel(BatchProgress batch) {
+  /// "2/5 · 40%": the item in progress and, when known, its percentage. A
+  /// batch that can't go on says what it is waiting for instead.
+  static String _batchLabel(
+    AppLocalizations l10n,
+    DownloadService service,
+    BatchProgress batch,
+  ) {
     final current = batch.current;
+    final waiting = current == null
+        ? null
+        : service.waitReasonFor(current.itemId);
+    if (waiting != null) return queuedDownloadLabel(l10n, waiting);
     final pct = current != null && current.progress >= 0
         ? ' · ${(current.progress * 100).toInt()}%'
         : '';
@@ -719,9 +735,13 @@ class _DownloadButtonState extends State<_DownloadButton> {
   }) async {
     final isMulti = _isBatchType(item.type);
     final qualities = await service.offeredQualities();
+    final room = await service.storageHeadroomBytes();
     if (!context.mounted) return;
     if (qualities.length < 2 ||
         (!isMulti && !_supportsTranscoding(item.type))) {
+      final needed = _neededBytes(item, items, DownloadQuality.original);
+      if (!await _confirmFits(context, needed, room)) return;
+      if (!context.mounted) return;
       _startDownload(
         context,
         item,
@@ -744,8 +764,12 @@ class _DownloadButtonState extends State<_DownloadButton> {
           : AppLocalizations.of(context).downloadQuality,
       items: items ?? const [],
       header: keepRow,
+      room: room,
     );
     if (quality == null || !context.mounted) return;
+    final needed = _neededBytes(item, items, quality);
+    if (!await _confirmFits(context, needed, room)) return;
+    if (!context.mounted) return;
     _startDownload(
       context,
       item,
@@ -754,6 +778,64 @@ class _DownloadButtonState extends State<_DownloadButton> {
       items: items,
       audioStreamIndex: audioStreamIndex,
     );
+  }
+
+  /// The estimated size of the whole choice, counting what has no known size
+  /// as nothing.
+  static int _neededBytes(
+    AggregatedItem item,
+    List<AggregatedItem>? items,
+    DownloadQuality quality,
+  ) => (items ?? [item]).fold(
+    0,
+    (sum, each) => sum + estimateDownloadSizeBytes(each, quality),
+  );
+
+  /// Asks before queueing more than the [room] there is. True to go ahead.
+  static Future<bool> _confirmFits(
+    BuildContext context,
+    int needed,
+    int? room,
+  ) async {
+    if (room == null || needed <= room) return true;
+    final prefs = GetIt.instance<UserPreferences>();
+    final limitMb = prefs.get(UserPreferences.downloadStorageLimitMb);
+    final goAhead = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        final l10n = AppLocalizations.of(dialogContext);
+        return AlertDialog(
+          title: Text(l10n.downloadWontFit),
+          content: Text(
+            l10n.downloadWontFitBody(formatBytes(needed), formatBytes(room)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(l10n.cancel),
+            ),
+            if (limitMb > 0)
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(dialogContext, false);
+                  DownloadSettingsScreen.showStorageLimitPicker(
+                    context,
+                    prefs,
+                    limitMb,
+                  );
+                },
+                child: Text(l10n.downloadChangeLimit),
+              ),
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(l10n.downloadAnyway),
+            ),
+          ],
+        );
+      },
+    );
+    return goAhead ?? false;
   }
 
   static bool _supportsTranscoding(String? type) =>
@@ -766,7 +848,7 @@ class _DownloadButtonState extends State<_DownloadButton> {
   /// [qualities]. Size estimates cover [items] for batches. Null when the
   /// sheet is dismissed.
   /// [note] is shown once under the title, for callers where the choice has
-  /// a consequence worth stating.
+  /// a consequence worth stating. Choices larger than [room] say so.
   static Future<DownloadQuality?> _pickQuality(
     BuildContext context,
     AggregatedItem item, {
@@ -775,6 +857,7 @@ class _DownloadButtonState extends State<_DownloadButton> {
     List<AggregatedItem> items = const [],
     String? note,
     Widget? header,
+    int? room,
   }) {
     final isMulti = _isBatchType(item.type);
     final supportsTranscoding = isMulti || _supportsTranscoding(item.type);
@@ -811,6 +894,13 @@ class _DownloadButtonState extends State<_DownloadButton> {
           batchItems: batchItems,
         ),
     };
+    if (room != null) {
+      final note = AppLocalizations.of(context).downloadWontFit;
+      for (final quality in availableQualities) {
+        final needed = _neededBytes(item, isMulti ? items : null, quality);
+        if (needed > room) subtitles[quality] = '${subtitles[quality]} • $note';
+      }
+    }
     if (PlatformDetection.isTV) {
       return showFocusRestoringModalBottomSheet<DownloadQuality>(
         context: context,

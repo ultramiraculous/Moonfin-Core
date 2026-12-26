@@ -28,6 +28,13 @@ class BackgroundDownloadCoordinator {
   /// downloaded with dio and never reach the plugin.
   static const String mediaGroup = 'moonfinMedia';
 
+  /// Free space the plugin leaves on the device, in MB.
+  static const int freeSpaceMarginMb = 512;
+
+  /// Whether the plugin posts a notification for a failed transfer. On iOS
+  /// DownloadService does, since only it knows if the download will go on.
+  static bool get reportsFailures => !PlatformDetection.isIOS;
+
   static bool get isSupported =>
       !kIsWeb && !PlatformDetection.isAppleTV;
 
@@ -154,7 +161,7 @@ class BackgroundDownloadCoordinator {
         // The documents volume is the download destination on iOS, so the
         // plugin's own check measures the right filesystem there. Desktop and
         // Android are covered by the preflight in DownloadService instead.
-        (Config.checkAvailableSpace, 512),
+        (Config.checkAvailableSpace, freeSpaceMarginMb),
       ],
       desktopConfig: [
         // Matches the legacy engine's accept-any-certificate behavior for
@@ -187,10 +194,12 @@ class BackgroundDownloadCoordinator {
               ),
       ),
       complete: null,
-      error: TaskNotification(
-        l10n.downloadNotificationFailedTitle,
-        '{displayName}',
-      ),
+      error: reportsFailures
+          ? TaskNotification(
+              l10n.downloadNotificationFailedTitle,
+              '{displayName}',
+            )
+          : null,
       // One notification per running transfer, capped by the concurrency
       // limit. A group notification would be a single card, but the plugin
       // only refreshes it on status changes and its bar counts finished

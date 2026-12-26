@@ -27,8 +27,11 @@ class DownloadProgressBar extends StatelessWidget {
           if (progress.isComplete || progress.error != null) continue;
           if (progress.isQueued) {
             // Prefer a transferring entry; a queued one is only a fallback
-            // for the window before any transfer has begun.
-            firstQueued ??= progress;
+            // for the window before any transfer has begun. One that can't
+            // start yet is left to the downloads page.
+            if (downloadService.waitReasonFor(progress.itemId) == null) {
+              firstQueued ??= progress;
+            }
             continue;
           }
           current = progress;
