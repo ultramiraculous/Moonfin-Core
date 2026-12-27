@@ -253,6 +253,18 @@ void main() {
     expect(after.activeDownloads['ep-1']?.quality, DownloadQuality.low480p);
   });
 
+  test('a dismissed failure is gone for good', () async {
+    final (service, api) = launch();
+    unawaited(service.downloadItem(episode(1)));
+    await waitFor(() => api.requested.isNotEmpty);
+    api.fail('ep-1');
+    await waitFor(() => service.activeDownloads['ep-1']?.error != null);
+
+    await service.dismissFailedDownload('ep-1');
+    expect(service.activeDownloads, isEmpty);
+    await waitFor(() async => (await saved()).isEmpty);
+  });
+
   group('a transfer cut off by the app closing', () {
     /// What a killed app leaves for a transfer that had started.
     Future<void> leaveStarted(DownloadQuality quality) async {

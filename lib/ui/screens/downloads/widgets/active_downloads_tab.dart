@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin_design/moonfin_design.dart';
@@ -9,8 +11,8 @@ import '../../../../util/download_utils.dart';
 import '../../../../util/platform_detection.dart';
 import '../../../widgets/focus/dpad_list_tile.dart';
 
-/// Transfers that are running or waiting, with their speed, ETA and a way to
-/// stop them.
+/// Downloads that failed, with a way to retry them, then the ones running or
+/// waiting, with their speed, ETA and a way to stop them.
 ///
 /// The tab stays even when nothing is downloading, so the tabs beside it don't
 /// shuffle the moment a transfer starts or finishes.
@@ -63,11 +65,14 @@ class ActiveDownloadsTab extends StatelessWidget {
         // tile and the rest becomes one summary row.
         final running = <DownloadProgress>[];
         final queued = <DownloadProgress>[];
+        final failed = <DownloadProgress>[];
         for (final p in service.activeDownloads.values) {
-          if (p.isComplete || p.error != null) continue;
-          (p.isQueued ? queued : running).add(p);
+          if (p.isComplete) continue;
+          (p.error != null ? failed : p.isQueued ? queued : running).add(p);
         }
-        if (running.isEmpty && queued.isEmpty) return _empty(context, l10n);
+        if (running.isEmpty && queued.isEmpty && failed.isEmpty) {
+          return _empty(context, l10n);
+        }
 
         final active = [...running, ...queued.take(_maxQueuedTiles)];
         final hiddenQueued = queued.length - (active.length - running.length);
@@ -75,35 +80,39 @@ class ActiveDownloadsTab extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.fromLTRB(4, 4, 4, 24),
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      service.isBatchDownloading
-                          ? '${l10n.download} (${service.completedCount}/${service.totalQueued})'
-                          : l10n.download,
-                      style: TextStyle(
-                        color: AppColorScheme.onSurface,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: service.cancelAll,
-                    child: Text(
-                      l10n.cancel,
-                      style: TextStyle(color: AppColorScheme.statusRequested),
-                    ),
-                  ),
-                ],
+            if (failed.isNotEmpty)
+              _sectionHeader(
+                title: l10n.failedDownloads,
+                action: l10n.retryAll,
+                actionColor: AppColorScheme.accent,
+                onAction: () {
+                  for (final p in failed) {
+                    unawaited(service.retryDownload(p.itemId));
+                  }
+                },
               ),
-            ),
+            for (var index = 0; index < failed.length; index++)
+              _failedTile(
+                context,
+                l10n,
+                service,
+                failed[index],
+                focusNode: index == 0 ? firstItemFocusNode : null,
+              ),
+            if (active.isNotEmpty)
+              _sectionHeader(
+                title: service.isBatchDownloading
+                    ? '${l10n.download} (${service.completedCount}/${service.totalQueued})'
+                    : l10n.download,
+                action: l10n.cancel,
+                actionColor: AppColorScheme.statusRequested,
+                onAction: service.cancelAll,
+              ),
             for (var index = 0; index < active.length; index++)
               DpadListTile(
-                focusNode: index == 0 ? firstItemFocusNode : null,
+                focusNode: failed.isEmpty && index == 0
+                    ? firstItemFocusNode
+                    : null,
                 contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                 outerPadding: const EdgeInsets.symmetric(vertical: 2),
                 title: Text(
@@ -201,6 +210,108 @@ class ActiveDownloadsTab extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+
+  Widget _sectionHeader({
+    required String title,
+    required String action,
+    required Color actionColor,
+    required VoidCallback onAction,
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(
+              color: AppColorScheme.onSurface,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        TextButton(
+          onPressed: onAction,
+          child: Text(action, style: TextStyle(color: actionColor)),
+        ),
+      ],
+    ),
+  );
+
+  Widget _failedTile(
+    BuildContext context,
+    AppLocalizations l10n,
+    DownloadService service,
+    DownloadProgress download, {
+    FocusNode? focusNode,
+  }) {
+    final isTV = PlatformDetection.isTV;
+    void retry() => unawaited(service.retryDownload(download.itemId));
+    void dismiss() =>
+        unawaited(service.dismissFailedDownload(download.itemId));
+    final error = download.error ?? '';
+
+    return DpadListTile(
+      focusNode: focusNode,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+      outerPadding: const EdgeInsets.symmetric(vertical: 2),
+      title: Text(
+        download.fileName,
+        style: isTV ? null : TextStyle(color: AppColorScheme.onSurface),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      subtitle: Text(
+        error.isEmpty ? l10n.downloadNotificationFailedTitle : error,
+        style: _statusTextStyle,
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: isTV
+          ? const Icon(Icons.refresh)
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.refresh),
+                  tooltip: l10n.retry,
+                  onPressed: retry,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: l10n.dismiss,
+                  onPressed: dismiss,
+                ),
+              ],
+            ),
+      onTap: isTV
+          ? () => showDialog<void>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: Text(download.fileName),
+                content: error.isEmpty ? null : Text(error),
+                actions: [
+                  TextButton(
+                    onPressed: () {
+                      Navigator.of(dialogContext).pop();
+                      dismiss();
+                    },
+                    child: Text(l10n.dismiss),
+                  ),
+                  TextButton(
+                    autofocus: true,
+                    onPressed: () {
+                      Navigator.of(dialogContext).pop();
+                      retry();
+                    },
+                    child: Text(l10n.retry),
+                  ),
+                ],
+              ),
+            )
+          : null,
     );
   }
 

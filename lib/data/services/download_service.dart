@@ -530,15 +530,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     return (done: ids.length - remaining, total: ids.length, current: current);
   }
 
-  final StreamController<String> _errorController =
+  /// Shared by every instance, so a listener keeps hearing about failures
+  /// after an account switch replaces the service.
+  static final StreamController<String> _errorController =
       StreamController<String>.broadcast();
-  Stream<String> get errors => _errorController.stream;
+  static Stream<String> get errors => _errorController.stream;
 
-  void _emitError(String message) {
-    if (!_errorController.isClosed) {
-      _errorController.add(message);
-    }
-  }
+  void _emitError(String message) => _errorController.add(message);
 
   DownloadService(
     this._client,
@@ -835,6 +833,16 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
       ).catchError((_) {}),
     );
     return true;
+  }
+
+  /// Takes a failed download off the list for good.
+  Future<void> dismissFailedDownload(String itemId) async {
+    if (_activeDownloads[itemId]?.error == null) return;
+    _activeDownloads.remove(itemId);
+    _removeFromSavedQueue(itemId);
+    notifyListeners();
+    final row = await _offlineRepo.getItem(itemId);
+    if (row?.downloadStatus == 3) await _offlineRepo.deleteItem(itemId);
   }
 
   Future<void> _startRestoredQueue() async {
@@ -4766,7 +4774,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
               error: message,
               quality: quality,
             );
-            _emitError('${row.name}: $message');
+            if (!cutOff) _emitError('${row.name}: $message');
           }
           _settleSavedQueue(itemId);
           notifyListeners();
@@ -4806,7 +4814,6 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     _rateRefreshTimer?.cancel();
     _rateRefreshTimer = null;
     _downloadDio.close();
-    _errorController.close();
     super.dispose();
   }
 }
